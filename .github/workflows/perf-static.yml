@@ -1,0 +1,25 @@
+name: PERF-STATIC
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pinned offline structural analysis
+        run: bash tools/perf_static/scan.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: perf-static-evidence
+          path: ${{ runner.temp }}/awg-perf-report/
+          if-no-files-found: warn
+          retention-days: 30

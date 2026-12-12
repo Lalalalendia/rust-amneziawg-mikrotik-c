@@ -1,0 +1,129 @@
+id: awg-container-in-loop
+language: Rust
+severity: warning
+message: Container construction inside loop; check reuse.
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: '^(?:(?:::)?std\s*::\s*(?:vec\s*::\s*)?)?(?:Vec|String|Box)\s*::\s*(?:new|with_capacity)$'
+  inside:
+    any:
+      - kind: for_expression
+      - kind: while_expression
+      - kind: loop_expression
+    stopBy:
+      any:
+        - kind: function_item
+        - kind: closure_expression
+        - kind: async_block
+---
+id: awg-owned-copy-in-loop
+language: Rust
+severity: warning
+message: Potential owned copy in loop; inspect ownership and cost.
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: '\.\s*(?:clone|to_vec|to_owned|to_string)\s*$'
+  inside:
+    any:
+      - kind: for_expression
+      - kind: while_expression
+      - kind: loop_expression
+    stopBy:
+      any:
+        - kind: function_item
+        - kind: closure_expression
+        - kind: async_block
+---
+id: awg-buffer-copy-in-loop
+language: Rust
+severity: warning
+message: Explicit buffer copy in loop; verify necessity and bounds.
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: '\.\s*(?:copy_from_slice|extend_from_slice)\s*$'
+  inside:
+    any:
+      - kind: for_expression
+      - kind: while_expression
+      - kind: loop_expression
+    stopBy:
+      any:
+        - kind: function_item
+        - kind: closure_expression
+        - kind: async_block
+---
+id: awg-lock-in-loop
+language: Rust
+severity: warning
+message: Lock-like operation in loop; inspect contention and guard lifetime.
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: '\.\s*lock\s*$'
+  inside:
+    any:
+      - kind: for_expression
+      - kind: while_expression
+      - kind: loop_expression
+    stopBy:
+      any:
+        - kind: function_item
+        - kind: closure_expression
+        - kind: async_block
+---
+id: awg-socket-create-in-loop
+language: Rust
+severity: warning
+message: Explicit UDP bind in loop; check socket lifetime.
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: '^(?:::)?(?:std\s*::\s*net\s*::\s*)?UdpSocket\s*::\s*bind$'
+  inside:
+    any:
+      - kind: for_expression
+      - kind: while_expression
+      - kind: loop_expression
+    stopBy:
+      any:
+        - kind: function_item
+        - kind: closure_expression
+        - kind: async_block
+---
+id: awg-thread-spawn-in-loop
+language: Rust
+severity: warning
+message: Explicit thread creation in loop; verify admission.
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: '^(?:::)?(?:std\s*::\s*)?thread\s*::\s*spawn$'
+  inside:
+    any:
+      - kind: for_expression
+      - kind: while_expression
+      - kind: loop_expression
+    stopBy:
+      any:
+        - kind: function_item
+        - kind: closure_expression
+        - kind: async_block
+---
+id: awg-unbounded-channel
+language: Rust
+severity: warning
+message: Explicit channel without a capacity; inspect backpressure.
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: '^(?:::)?(?:std\s*::\s*sync\s*::\s*)?mpsc\s*::\s*channel$'
