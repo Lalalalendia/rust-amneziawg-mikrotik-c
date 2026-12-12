@@ -2,9 +2,9 @@
 //! The Python policy resolves paths and enforces a zero-debt gate.
 #![forbid(unsafe_code)]
 use proc_macro2::{Span, TokenStream, TokenTree};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io::{self, BufRead};
-use syn::{spanned::Spanned, visit::Visit, Attribute, Expr, Item, Path, UseTree};
+use syn::{Attribute, Expr, Item, Path, UseTree, spanned::Spanned, visit::Visit};
 
 fn identifiers(path: &Path) -> Vec<String> {
     path.segments.iter().map(|s| s.ident.to_string()).collect()
