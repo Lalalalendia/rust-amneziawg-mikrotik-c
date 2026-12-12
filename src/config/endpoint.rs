@@ -73,7 +73,10 @@ fn remote_host(host: &str, bracketed: bool) -> Result<Host, ConfigError> {
     if let Ok(address) = host.parse::<Ipv4Addr>() {
         return Ok(Host::Ip(IpAddr::V4(address)));
     }
-    if host.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.') {
+    if host
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || byte == b'.')
+    {
         return Err(invalid);
     }
     if valid_hostname(host) {

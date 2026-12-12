@@ -16,10 +16,7 @@ fn snapshot(items: &[(&str, &str)]) -> BTreeMap<String, String> {
 }
 
 fn general_items() -> BTreeMap<String, String> {
-    snapshot(&[
-        ("AWG_LISTEN", ":51820"),
-        ("AWG_REMOTE", "example.test:443"),
-    ])
+    snapshot(&[("AWG_LISTEN", ":51820"), ("AWG_REMOTE", "example.test:443")])
 }
 
 fn profile_items() -> BTreeMap<String, String> {
@@ -89,7 +86,10 @@ fn input_distinguishes_empty_and_absent() {
     assert_eq!(input.raw("ABSENT"), None);
     assert_eq!(input.integer("EMPTY", 7), Ok(7));
     assert_eq!(input.integer("ZERO", 7), Ok(0));
-    assert_eq!(input.required("EMPTY").unwrap_err().kind, ErrorKind::Missing);
+    assert_eq!(
+        input.required("EMPTY").unwrap_err().kind,
+        ErrorKind::Missing
+    );
 }
 
 #[test]
@@ -99,7 +99,12 @@ fn listen_literals_and_wildcard() {
         IpAddr::V4(Ipv4Addr::UNSPECIFIED)
     );
     assert_eq!(ListenEndpoint::parse("127.0.0.1:0").unwrap().port, 0);
-    assert!(ListenEndpoint::parse("[::1]:65535").unwrap().address.is_ipv6());
+    assert!(
+        ListenEndpoint::parse("[::1]:65535")
+            .unwrap()
+            .address
+            .is_ipv6()
+    );
     for value in [
         "localhost:1",
         "invalid:1",
@@ -122,9 +127,18 @@ fn remote_hostnames_and_ranges() {
     assert_eq!(
         remote.ports,
         vec![
-            PortRange { low: 443, high: 443 },
-            PortRange { low: 6000, high: 6100 },
-            PortRange { low: 443, high: 443 },
+            PortRange {
+                low: 443,
+                high: 443
+            },
+            PortRange {
+                low: 6000,
+                high: 6100
+            },
+            PortRange {
+                low: 443,
+                high: 443
+            },
         ]
     );
     assert!(matches!(
@@ -238,7 +252,8 @@ fn profile_defaults_and_required_fields() {
     assert!(!profile.random_trailers);
     assert!(!profile.disable_cookies);
     for field in [
-        "AWG_JC", "AWG_JMIN", "AWG_JMAX", "AWG_S1", "AWG_S2", "AWG_H1", "AWG_H2", "AWG_H3", "AWG_H4",
+        "AWG_JC", "AWG_JMIN", "AWG_JMAX", "AWG_S1", "AWG_S2", "AWG_H1", "AWG_H2", "AWG_H3",
+        "AWG_H4",
     ] {
         let saved = values.remove(field).unwrap();
         let error = ProfileNumbers::parse(&ConfigInput::new(&values)).unwrap_err();

@@ -19,7 +19,10 @@ fn required_integer(input: &ConfigInput<'_>, field: &'static str) -> Result<i32,
     signed(field, input.required(field)?)
 }
 
-fn required_range(input: &ConfigInput<'_>, field: &'static str) -> Result<NumberRange, ConfigError> {
+fn required_range(
+    input: &ConfigInput<'_>,
+    field: &'static str,
+) -> Result<NumberRange, ConfigError> {
     range(field, input.required(field)?)
 }
 
