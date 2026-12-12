@@ -1,0 +1,27 @@
+#![forbid(unsafe_code)]
+
+//! Development foundation. The actual protocol and runtime are not implemented.
+
+/// Immutable C implementation revision used for parity comparisons.
+pub const REFERENCE_REVISION: &str = "299ed4f8fea83c85a96f3096c50a36eda74a0e95";
+
+/// Whether this build is ready to act as a transport adapter.
+pub const fn runtime_available() -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foundation_is_not_a_working_runtime() {
+        assert!(!runtime_available());
+    }
+
+    #[test]
+    fn reference_is_a_full_hex_commit_id() {
+        assert_eq!(REFERENCE_REVISION.len(), 40);
+        assert!(REFERENCE_REVISION.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+}
