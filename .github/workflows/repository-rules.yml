@@ -1,0 +1,41 @@
+name: Repository rules
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  repository-rules:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13.5'
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - name: Format checks
+        run: |
+          cargo +1.100.1 fmt --all -- --check
+          cargo +1.100.1 fmt --manifest-path tools/repository-audit/Cargo.toml -- --check
+      - name: Build and verify isolated AST scanner
+        run: |
+          cargo +1.100.1 test --manifest-path tools/repository-audit/Cargo.toml --locked
+          cargo +1.100.1 build --manifest-path tools/repository-audit/Cargo.toml --locked
+      - name: Exercise positive and negative policy controls
+        env:
+          ARCH_SCANNER: tools/repository-audit/target/debug/awg-repository-audit
+        run: python -m unittest discover -s tools/architecture -p 'test_*.py' -v
+      - name: Enforce zero architecture debt
+        run: python tools/architecture/check_rust.py --scanner tools/repository-audit/target/debug/awg-repository-audit --out architecture-evidence/report.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: repository-rules
+          path: architecture-evidence/
+          if-no-files-found: warn
+          retention-days: 30
