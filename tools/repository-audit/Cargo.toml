@@ -1,0 +1,11 @@
+[package]
+name = "awg-repository-audit"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
+syn = { version = "=2.0.119", features = ["full", "visit"] }
+serde_json = "=1.0.157"

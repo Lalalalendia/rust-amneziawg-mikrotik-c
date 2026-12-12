@@ -1,4 +1,7 @@
 /target/
+/tools/repository-audit/target/
+/architecture-evidence/
+__pycache__/
 *.conf
 *.key
 .env
