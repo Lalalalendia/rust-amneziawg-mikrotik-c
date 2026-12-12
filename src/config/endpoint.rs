@@ -29,7 +29,7 @@ pub struct RemoteEndpoint {
     pub ports: Vec<PortRange>,
 }
 
-fn split(field: &'static str, value: &str) -> Result<(&str, &str, bool), ConfigError> {
+fn split<'a>(field: &'static str, value: &'a str) -> Result<(&'a str, &'a str, bool), ConfigError> {
     let invalid = ConfigError::new(field, ErrorKind::Invalid);
     if let Some(rest) = value.strip_prefix('[') {
         let (host, ports) = rest.split_once("]:").ok_or(invalid)?;
