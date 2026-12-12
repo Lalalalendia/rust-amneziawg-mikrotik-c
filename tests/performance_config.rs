@@ -152,11 +152,13 @@ fn hardware_facts_are_injected() {
     assert!(weak.receive_buffer_adaptive);
     assert_eq!(strong.batch_wait_us, 300);
     assert_eq!(weak.batch_wait_us, 0);
-    assert!(!HardwareFacts {
-        wide: true,
-        available_cpus: 3
-    }
-    .strong());
+    assert!(
+        !HardwareFacts {
+            wide: true,
+            available_cpus: 3
+        }
+        .strong()
+    );
 }
 
 #[test]

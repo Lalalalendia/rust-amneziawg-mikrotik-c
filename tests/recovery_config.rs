@@ -56,11 +56,7 @@ fn units_ranges_and_fallback_clamp() {
 
 #[test]
 fn singleton_and_explicit_disable() {
-    let config = parse(&[
-        ("AWG_PORT_ROTATE", "1800s"),
-        ("AWG_PORT_ROTATE_MB", "1g"),
-    ])
-    .unwrap();
+    let config = parse(&[("AWG_PORT_ROTATE", "1800s"), ("AWG_PORT_ROTATE_MB", "1g")]).unwrap();
     assert_eq!(
         config.rotation_seconds,
         Some(NumberRange {
