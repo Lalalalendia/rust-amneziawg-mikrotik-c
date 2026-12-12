@@ -29,7 +29,7 @@ while IFS= read -r -d '' lock; do
   ) || status=1
   (
     cd "$dir"
-    cargo deny --locked --all-features --format json check --config "$root/deny.toml" > "$report/deny.stdout" 2> "$report/deny.jsonl"
+    cargo deny --locked --all-features --format json --config "$root/deny.toml" check > "$report/deny.stdout" 2> "$report/deny.jsonl"
   ) || status=1
   cat "$report/audit.stderr" "$report/audit.json" "$report/deny.jsonl"
   cmp "$lock" "$report/Cargo.lock" || status=1

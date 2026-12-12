@@ -1,0 +1,47 @@
+# AWG-RUST zero-debt policy. Changes require explicit review.
+toolchain = "1.100.1"
+
+[limits]
+production_warn = 400
+production_max = 600
+test_warn = 800
+test_max = 1000
+function_warn = 60
+function_max = 100
+fanout_warn = 5
+fanout_max = 8
+fanin_warn = 10
+complexity_warn = 10
+complexity_max = 20
+external_dependencies_warn = 15
+external_dependencies_max = 20
+public_api_warn = 30
+
+# One owner per root module. Planned modules are not implementation claims.
+[source_owners]
+config = "config"
+protocol = "protocol"
+crypto = "crypto"
+buffer = "buffer"
+session = "session"
+transport = "transport"
+dns = "dns"
+failover = "failover"
+metrics = "metrics"
+runtime = "runtime"
+generator = "generator"
+
+[allowed_source_owners]
+entry = ["facade", "runtime"]
+facade = ["config", "protocol", "crypto", "buffer", "session", "transport", "dns", "failover", "metrics", "runtime", "generator"]
+config = ["config"]
+crypto = ["crypto"]
+buffer = ["buffer"]
+protocol = ["protocol", "config", "crypto", "buffer"]
+session = ["session", "protocol", "config"]
+dns = ["dns", "config"]
+transport = ["transport", "buffer", "config"]
+failover = ["failover", "session", "dns", "config"]
+metrics = ["metrics"]
+runtime = ["runtime", "config", "protocol", "buffer", "session", "transport", "dns", "failover", "metrics"]
+generator = ["generator", "config"]
