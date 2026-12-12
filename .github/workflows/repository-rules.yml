@@ -23,9 +23,21 @@ jobs:
           cargo +1.100.1 fmt --all -- --check
           cargo +1.100.1 fmt --manifest-path tools/repository-audit/Cargo.toml -- --check
       - name: Build and verify isolated AST scanner
+        id: scanner
         run: |
           cargo +1.100.1 test --manifest-path tools/repository-audit/Cargo.toml --locked
           cargo +1.100.1 build --manifest-path tools/repository-audit/Cargo.toml --locked
+      - name: Diagnose isolated lockfile mismatch (no changes to checkout)
+        if: failure() && steps.scanner.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d "$RUNNER_TEMP/lock-repro.XXXXXX")"
+          cp tools/repository-audit/Cargo.toml tools/repository-audit/Cargo.lock "$tmp/"
+          cp -r tools/repository-audit/src "$tmp/"
+          cargo +1.100.1 metadata --format-version 1 --manifest-path "$tmp/Cargo.toml" > /dev/null
+          mkdir -p architecture-evidence
+          cp "$tmp/Cargo.lock" architecture-evidence/reproduced-Cargo.lock
+          diff -u tools/repository-audit/Cargo.lock "$tmp/Cargo.lock" || test "$?" -eq 1
       - name: Exercise positive and negative policy controls
         env:
           ARCH_SCANNER: tools/repository-audit/target/debug/awg-repository-audit
