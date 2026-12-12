@@ -1,0 +1,51 @@
+name: Rust audit
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --component clippy
+      - name: Record compiler and product dependency snapshot
+        run: |
+          set -euo pipefail
+          mkdir -p audit-evidence
+          git rev-parse HEAD > audit-evidence/commit.txt
+          rustc +1.100.1 -Vv > audit-evidence/rustc.txt
+          cargo +1.100.1 metadata --locked --format-version 1 > audit-evidence/metadata.json
+      - name: Enforce product correctness and safety
+        run: |
+          set -euo pipefail
+          cargo +1.100.1 clippy --locked --lib --bins --all-features -- \
+            -D warnings -D unsafe-code -D clippy::unwrap_used -D clippy::expect_used \
+            -D clippy::panic -D clippy::todo -D clippy::unimplemented \
+            -D clippy::mem_forget -D clippy::dbg_macro 2>&1 | tee audit-evidence/strict.txt
+      - name: Advisory modernization and resource inventory
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p audit-evidence
+          cargo +1.100.1 clippy --locked --all-targets --all-features --message-format=json -- \
+            -W rust-2024-compatibility -W clippy::pedantic -W clippy::nursery -W clippy::perf \
+            -W clippy::redundant_clone -W clippy::needless_collect -W clippy::await_holding_lock \
+            -W clippy::cast_possible_truncation -W clippy::cast_possible_wrap \
+            -W clippy::cast_sign_loss -W clippy::large_stack_arrays -W clippy::large_enum_variant \
+            > audit-evidence/diagnostics.jsonl 2> audit-evidence/diagnostics.stderr
+          python3 tools/rust_audit_summary.py audit-evidence
+          git diff --exit-code HEAD
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rust-audit-evidence
+          path: audit-evidence/
+          if-no-files-found: warn
+          retention-days: 30
