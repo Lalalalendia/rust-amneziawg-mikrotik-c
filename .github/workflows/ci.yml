@@ -24,9 +24,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
           repository: Lalalalendia/amneziawg-mikrotik-c
           ref: 299ed4f8fea83c85a96f3096c50a36eda74a0e95
           path: reference
           persist-credentials: false
       - run: test "$(git -C reference rev-parse HEAD)" = 299ed4f8fea83c85a96f3096c50a36eda74a0e95
+      - run: python3 tools/check_config_inventory.py --reference reference
       - run: make -C reference test

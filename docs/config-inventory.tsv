@@ -1,0 +1,109 @@
+key	category	requirement	default	legacy_contract	c_source	status
+AWG_AUTO_CPU	performance	no	on	legacy off/no/0 prefix rules	main.c:642-644	planned
+AWG_BATCH_WAIT	performance	no	auto	signed prefix; clamp 0..2000us	main.c:697-702,871-873	planned
+AWG_BUSY_POLL	performance	no	0	signed decimal prefix	main.c:677-679	planned
+AWG_CLIENT_PUB	keys	conditional	none	base64 decoded 32 bytes	main.c:411,427-459	planned
+AWG_CLIENT_PUBS	keys	conditional	none	deduplicated peer list; max 256	main.c:133-179,431-434,461-465	planned
+AWG_CLIENT_PUBS_FILE	keys	conditional	none	peer file; same list parser	main.c:181-215,431-434,461-465	planned
+AWG_CONTENT_PADDING	unsupported	no	none	accept/report only; do not emulate	main.c:279-289	planned
+AWG_CPU_C2S	performance	no	-1	signed decimal prefix; hardware policy	main.c:631-641	planned
+AWG_CPU_S2C	performance	no	-1	signed decimal prefix; hardware policy	main.c:631-641	planned
+AWG_DISABLE_COOKIES	profile	no	off	legacy boolean	main.c:24-30,486-493	planned
+AWG_DNS	dns	no	none	resolver override; defer side effect to runtime	main.c:747-756	planned
+AWG_DNS_REFRESH	dns	no	60	signed decimal prefix; floor 0	main.c:534-537	planned
+AWG_FB_AFTER	fallback	no	20	signed prefix; floor 5	main.c:510-520	planned
+AWG_FB_H1	fallback	stage activation	none	uint32 singleton/range	main.c:98-131,222-274,516-520	planned
+AWG_FB_H2	fallback	if stage active	none	uint32 singleton/range	main.c:98-131,222-274,516-520	planned
+AWG_FB_H3	fallback	if stage active	none	uint32 singleton/range	main.c:98-131,222-274,516-520	planned
+AWG_FB_H4	fallback	if stage active	none	uint32 singleton/range	main.c:98-131,222-274,516-520	planned
+AWG_FB_HP	fallback	no	0	signed prefix flag; requires nonzero primary key	main.c:98-131,222-274,516-520	planned
+AWG_FB_I1	fallback	no	none	CPS template	main.c:98-131,222-274,516-520	planned
+AWG_FB_I2	fallback	no	none	CPS template	main.c:98-131,222-274,516-520	planned
+AWG_FB_I3	fallback	no	none	CPS template	main.c:98-131,222-274,516-520	planned
+AWG_FB_I4	fallback	no	none	CPS template	main.c:98-131,222-274,516-520	planned
+AWG_FB_I5	fallback	no	none	CPS template	main.c:98-131,222-274,516-520	planned
+AWG_FB_RANDOM_TRAILERS	fallback	no	off	legacy boolean	main.c:98-131,222-274,516-520	planned
+AWG_FB_S1	fallback	if stage active	none	signed prefix; profile validation	main.c:98-131,222-274,516-520	planned
+AWG_FB_S2	fallback	if stage active	none	signed prefix; profile validation	main.c:98-131,222-274,516-520	planned
+AWG_FB_S3	fallback	no	0	signed prefix; profile validation	main.c:98-131,222-274,516-520	planned
+AWG_FB_S4	fallback	no	0	signed prefix; profile validation	main.c:98-131,222-274,516-520	planned
+AWG_FB2_H1	fallback	stage activation	none	uint32 singleton/range	main.c:98-131,222-274,516-520	planned
+AWG_FB2_H2	fallback	if stage active	none	uint32 singleton/range	main.c:98-131,222-274,516-520	planned
+AWG_FB2_H3	fallback	if stage active	none	uint32 singleton/range	main.c:98-131,222-274,516-520	planned
+AWG_FB2_H4	fallback	if stage active	none	uint32 singleton/range	main.c:98-131,222-274,516-520	planned
+AWG_FB2_HP	fallback	no	0	signed prefix flag; requires nonzero primary key	main.c:98-131,222-274,516-520	planned
+AWG_FB2_I1	fallback	no	none	CPS template	main.c:98-131,222-274,516-520	planned
+AWG_FB2_I2	fallback	no	none	CPS template	main.c:98-131,222-274,516-520	planned
+AWG_FB2_I3	fallback	no	none	CPS template	main.c:98-131,222-274,516-520	planned
+AWG_FB2_I4	fallback	no	none	CPS template	main.c:98-131,222-274,516-520	planned
+AWG_FB2_I5	fallback	no	none	CPS template	main.c:98-131,222-274,516-520	planned
+AWG_FB2_RANDOM_TRAILERS	fallback	no	off	legacy boolean	main.c:98-131,222-274,516-520	planned
+AWG_FB2_S1	fallback	if stage active	none	signed prefix; profile validation	main.c:98-131,222-274,516-520	planned
+AWG_FB2_S2	fallback	if stage active	none	signed prefix; profile validation	main.c:98-131,222-274,516-520	planned
+AWG_FB2_S3	fallback	no	0	signed prefix; profile validation	main.c:98-131,222-274,516-520	planned
+AWG_FB2_S4	fallback	no	0	signed prefix; profile validation	main.c:98-131,222-274,516-520	planned
+AWG_FB3_H1	fallback	stage activation	none	uint32 singleton/range	main.c:98-131,222-274,516-520	planned
+AWG_FB3_H2	fallback	if stage active	none	uint32 singleton/range	main.c:98-131,222-274,516-520	planned
+AWG_FB3_H3	fallback	if stage active	none	uint32 singleton/range	main.c:98-131,222-274,516-520	planned
+AWG_FB3_H4	fallback	if stage active	none	uint32 singleton/range	main.c:98-131,222-274,516-520	planned
+AWG_FB3_HP	fallback	no	0	signed prefix flag; requires nonzero primary key	main.c:98-131,222-274,516-520	planned
+AWG_FB3_I1	fallback	no	none	CPS template	main.c:98-131,222-274,516-520	planned
+AWG_FB3_I2	fallback	no	none	CPS template	main.c:98-131,222-274,516-520	planned
+AWG_FB3_I3	fallback	no	none	CPS template	main.c:98-131,222-274,516-520	planned
+AWG_FB3_I4	fallback	no	none	CPS template	main.c:98-131,222-274,516-520	planned
+AWG_FB3_I5	fallback	no	none	CPS template	main.c:98-131,222-274,516-520	planned
+AWG_FB3_RANDOM_TRAILERS	fallback	no	off	legacy boolean	main.c:98-131,222-274,516-520	planned
+AWG_FB3_S1	fallback	if stage active	none	signed prefix; profile validation	main.c:98-131,222-274,516-520	planned
+AWG_FB3_S2	fallback	if stage active	none	signed prefix; profile validation	main.c:98-131,222-274,516-520	planned
+AWG_FB3_S3	fallback	no	0	signed prefix; profile validation	main.c:98-131,222-274,516-520	planned
+AWG_FB3_S4	fallback	no	0	signed prefix; profile validation	main.c:98-131,222-274,516-520	planned
+AWG_H1	profile	yes	none	uint32 singleton or range; disjoint	main.c:39-57,406-409,444-447	planned
+AWG_H2	profile	yes	none	uint32 singleton or range; disjoint	main.c:39-57,406-409,444-447	planned
+AWG_H3	profile	yes	none	uint32 singleton or range; disjoint	main.c:39-57,406-409,444-447	planned
+AWG_H4	profile	yes	none	uint32 singleton or range; disjoint	main.c:39-57,406-409,444-447	planned
+AWG_HE_DELAY	dns	no	250ms	signed prefix; clamp 0..5000	main.c:567-572	planned
+AWG_HEADER_PROTECTION_KEY	keys	no	disabled	32 bytes hex/base64; zero means disabled	main.c:66-80,475-481	planned
+AWG_I1	profile	no	none	CPS template; defer grammar to M03	main.c:222-238,502-504	planned
+AWG_I2	profile	no	none	CPS template; defer grammar to M03	main.c:222-238,502-504	planned
+AWG_I3	profile	no	none	CPS template; defer grammar to M03	main.c:222-238,502-504	planned
+AWG_I4	profile	no	none	CPS template; defer grammar to M03	main.c:222-238,502-504	planned
+AWG_I5	profile	no	none	CPS template; defer grammar to M03	main.c:222-238,502-504	planned
+AWG_JC	profile	yes	none	signed decimal prefix; bounds pending	main.c:401-403,437-439; transform.c:67-80	planned
+AWG_JMAX	profile	yes	none	signed decimal prefix; bounds pending	main.c:401-403,437-439; transform.c:67-80	planned
+AWG_JMIN	profile	yes	none	signed decimal prefix; bounds pending	main.c:401-403,437-439; transform.c:67-80	planned
+AWG_KEEPALIVE_TIMEOUT	unsupported	no	none	accept/report only; do not emulate	main.c:279-289	planned
+AWG_LISTEN	endpoint	yes	none	listen endpoint	main.c:399; proxy.c:1893	planned
+AWG_LOG_LEVEL	diagnostics	no	info	legacy first-character level	main.c:585-594	planned
+AWG_MAX_HANDSHAKE_ATTEMPTS	unsupported	no	none	accept/report only; do not emulate	main.c:279-289	planned
+AWG_MODE	mode	no	normal	legacy first-character mode	main.c:419-434	planned
+AWG_NO_DF	performance	no	0	signed decimal prefix interpreted as flag	main.c:705-714,743-745	planned
+AWG_NO_GRO	performance	no	0	signed decimal prefix interpreted as flag	main.c:705-714,743-745	planned
+AWG_NO_GSO	performance	no	0	signed decimal prefix interpreted as flag	main.c:705-714,743-745	planned
+AWG_PORT_ROTATE	recovery	no	1800-7200s	time span or disabled; invalid retains default	main.c:543-554; proxy.c:339-368	planned
+AWG_PORT_ROTATE_MB	recovery	no	disabled	volume span or disabled; invalid ignored	main.c:545,561-563; proxy.c:339-368	planned
+AWG_PORT_ROTATE_SOFT	recovery	no	auto	auto or legacy boolean; hardware dependent	main.c:558-560,876-877	planned
+AWG_RANDOM_TRAILERS	profile	no	off	legacy boolean	main.c:24-30,486-493	planned
+AWG_REJECT_AFTER	unsupported	no	none	warning only; not enforced	main.c:291-304	planned
+AWG_REKEY_AFTER	unsupported	no	none	accept/report only; do not emulate	main.c:279-289	planned
+AWG_REKEY_TIMEOUT	unsupported	no	none	accept/report only; do not emulate	main.c:279-289	planned
+AWG_REMOTE	endpoint	yes	none	remote endpoint and port list	main.c:400; proxy.c:1916	planned
+AWG_RPS	performance	no	empty	RPS mask; legacy bounded string	main.c:726-733	planned
+AWG_RT	performance	no	0	signed decimal prefix; clamp 0..50	main.c:719-725	planned
+AWG_RT_C2S	performance	no	inherit RT	signed decimal prefix; clamp 0..50	main.c:666-674	planned
+AWG_RT_S2C	performance	no	inherit RT	signed decimal prefix; clamp 0..50	main.c:666-674	planned
+AWG_RT_TX	performance	no	inherit RT	signed decimal prefix; clamp 0..50	main.c:666-674	planned
+AWG_S1	profile	yes	none	signed decimal prefix; profile validation	main.c:404-405,440-441; transform.c:16-65	planned
+AWG_S2	profile	yes	none	signed decimal prefix; profile validation	main.c:404-405,440-441; transform.c:16-65	planned
+AWG_S3	profile	no	0	signed decimal prefix; profile validation	main.c:469-470; transform.c:16-65	planned
+AWG_S4	profile	no	0	signed decimal prefix; profile validation	main.c:469-470; transform.c:16-65	planned
+AWG_SERVER_PUB	keys	yes	none	base64 decoded 32 bytes	main.c:410,449-453	planned
+AWG_SOCKET_BUF	performance	no	auto	initial 16MiB; effective hardware/runtime policy	main.c:599-604,864-875	planned
+AWG_SPIN	performance	no	0	auto or signed decimal prefix	main.c:685-694,854-861	planned
+AWG_SRC_PORT	endpoint	no	random	random/auto/decimal prefix	main.c:619-627	planned
+AWG_STATE_FILE	state	no	/etc/awg-proxy.state	path; explicit empty disables persistence	main.c:581-583	planned
+AWG_STATS	diagnostics	no	0	signed decimal prefix	main.c:737-739	planned
+AWG_TIMEOUT	recovery	no	60	signed decimal prefix	main.c:529-531	planned
+AWG_TX_C2S	performance	no	auto	off/on/core; effective hardware policy	main.c:646-659,867-869	planned
+AWG_TX_MIN	performance	no	TX_MIN_AUTO	signed decimal prefix; runtime resolution	main.c:663-665; proxy.h	planned
+AWG_TX_S2C	performance	no	auto	off/on/core; effective hardware policy	main.c:646-659,867-869	planned
+AWG_TX_SLOTS	performance	no	4	signed decimal prefix; runtime validation pending	main.c:660-662	planned
