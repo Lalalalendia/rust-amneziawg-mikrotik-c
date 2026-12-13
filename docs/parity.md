@@ -2,7 +2,7 @@
 
 Baseline commit 299ed4f8fea83c85a96f3096c50a36eda74a0e95. 106 tracked files; 8,229 physical lines of production C; 9,355 C test lines; 4,475 other test lines.
 
-This subsystem inventory is supplemented by the exact Git file manifest (reference-files.tsv), C test registry (reference-c-tests.tsv), external harness registry (reference-external-tests.tsv), config inventory and primitive/protocol coverage ledgers. It is not yet exhaustive function/CLI/error-level mapping.
+This subsystem inventory is supplemented by the exact Git file manifest (reference-files.tsv), C test registry (reference-c-tests.tsv), external harness registry (reference-external-tests.tsv), config inventory, primitive/protocol coverage ledgers, active-function census and CLI/startup termination inventories. It is not yet exhaustive function-level behavioral or error-path mapping.
 
 | Area | C source/reference | Reference acceptance | Rust status |
 |---|---|---|---|
