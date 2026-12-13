@@ -35,9 +35,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for _ in 0..count {
         let value = match operation.as_str() {
             "validate" => validate_template("AWG_I1", black_box(&source))?.output_bytes,
-            "compile" => compile_template("AWG_I1", black_box(&source))?
-                .shape()
-                .output_bytes,
+            "compile" => {
+                compile_template("AWG_I1", black_box(&source))?
+                    .shape()
+                    .output_bytes
+            }
             "render" => {
                 let length = render_into(
                     black_box(&compiled),
