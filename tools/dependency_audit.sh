@@ -9,6 +9,8 @@ cargo audit --version > "$out/audit-version.txt"
 cargo deny --version > "$out/deny-version.txt"
 git ls-files -z -- Cargo.lock '*/Cargo.lock' > "$out/locks.bin"
 test -s "$out/locks.bin"
+rm -f "$out/composition.json"
+python3 -m unittest discover -s tools -p 'test_dependency_composition.py' -v
 status=0
 while IFS= read -r -d '' lock; do
   dir="$(dirname "$lock")"
@@ -34,5 +36,6 @@ while IFS= read -r -d '' lock; do
   cat "$report/audit.stderr" "$report/audit.json" "$report/deny.jsonl"
   cmp "$lock" "$report/Cargo.lock" || status=1
 done < "$out/locks.bin"
+python3 tools/dependency_composition.py --root "$root" --evidence "$out" || status=1
 git diff --exit-code HEAD || status=1
 exit "$status"
