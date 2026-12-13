@@ -1,0 +1,31 @@
+name: Packet flow cost probe
+on:
+  pull_request:
+    paths:
+      - examples/packet_flow_cost.rs
+      - .github/workflows/packet-flow-cost.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  codec:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record environment
+        run: |
+          git rev-parse HEAD
+          uname -a
+          lscpu
+          rustc --version
+          cargo --version
+      - run: cargo test --locked --example packet_flow_cost
+      - name: Record codec samples
+        run: |
+          cargo run --release --locked --example packet_flow_cost > packet-flow-cost.csv
+          python3 -c 'import csv; r=list(csv.DictReader(open("packet-flow-cost.csv"))); assert len(r)==160; assert all(int(x["elapsed_ns"])>0 and int(x["packets"])==16384 for x in r)'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packet-flow-cost
+          path: packet-flow-cost.csv
