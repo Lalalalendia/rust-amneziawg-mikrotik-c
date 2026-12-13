@@ -14,7 +14,9 @@ use crate::failover::watchdog::{Activity, Decision, Watchdog};
 use crate::transport::Endpoint;
 
 pub mod driver;
+pub mod ports;
 mod profile_trial;
+mod recovery_dns;
 
 const INTERVAL: Duration = Duration::from_secs(5);
 
@@ -24,6 +26,8 @@ pub enum Update {
     Hold,
     AwaitingCandidate(Decision),
     Probing(Decision),
+    Resolving(Decision),
+    LookupFailed(LookupError),
     Replaced(Decision, Discarded),
 }
 
@@ -107,6 +111,7 @@ impl Supervised {
     /// Leaving the verified loop abandons its pending route change.
     pub fn step(&mut self) -> Option<Poll> {
         self.cancel_probe().ok()?;
+        self.cancel_recovery_lookup(Instant::now());
         self.adapter.step()
     }
 
@@ -147,6 +152,7 @@ impl Supervised {
                 None,
             );
         }
+        self.cancel_recovery_lookup(now);
         let status = match &mut self.refresh {
             None => RefreshStatus::Disabled,
             Some(_) if self.pending.is_some() => RefreshStatus::Idle,
@@ -171,6 +177,7 @@ impl Supervised {
                 None,
             );
         }
+        self.cancel_recovery_lookup(now);
         let (status, poll) = match &mut self.refresh {
             None => (RefreshStatus::Disabled, self.adapter.step()),
             Some(_) if self.pending.is_some() => (RefreshStatus::Idle, self.adapter.step()),
@@ -204,6 +211,7 @@ impl Supervised {
         }
         self.last = now;
         if sample.remote_replied {
+            self.cancel_recovery_lookup(now);
             self.cancel_profile_trial()
                 .map_err(ReplaceError::Accounting)?;
             self.pending = None;
@@ -227,6 +235,16 @@ impl Supervised {
         let Some(endpoint) = choose(decision) else {
             return Ok(Update::AwaitingCandidate(decision));
         };
+        self.complete_handoff(observed, now, decision, endpoint)
+    }
+
+    fn complete_handoff(
+        &mut self,
+        observed: &RemoteEpoch,
+        now: Instant,
+        decision: Decision,
+        endpoint: Endpoint,
+    ) -> Result<Update, ReplaceError> {
         if let (true, Decision::SwitchProfile(stage)) = (self.verify_profiles, decision) {
             self.begin_profile_trial(observed.clone(), stage, endpoint, now)?;
             return Ok(Update::Probing(decision));
