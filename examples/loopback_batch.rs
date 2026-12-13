@@ -75,7 +75,7 @@ mod linux {
                     socket.as_raw_fd(),
                     messages.as_mut_ptr(),
                     SLOTS as libc::c_uint,
-                    libc::MSG_DONTWAIT,
+                    libc::MSG_DONTWAIT as _,
                     std::ptr::null_mut(),
                 )
             })?;
@@ -130,7 +130,7 @@ mod linux {
                     socket.as_raw_fd(),
                     messages.as_mut_ptr(),
                     pending as libc::c_uint,
-                    libc::MSG_DONTWAIT,
+                    libc::MSG_DONTWAIT as _,
                 )
             })?;
             for (i, message) in messages[..sent].iter().enumerate() {
