@@ -14,6 +14,22 @@ fn draw(span: u64) -> Result<u64, FrameError> {
 }
 
 impl WireProfile {
+    /// Try a length-preserving transport rewrite in the caller's owned slot.
+    /// On false or error the bytes are unchanged; use encode for other frames.
+    /// Structural admission is not authentication.
+    pub fn try_encode_transport_in_place(&self, native: &mut [u8]) -> Result<bool, FrameError> {
+        let Some(word) = self.fixed_transport_word() else {
+            return Ok(false);
+        };
+        let message =
+            NativeMessage::parse(native, MAX_FRAME).map_err(|_| FrameError::InvalidNative)?;
+        if message.kind() != MessageKind::Transport {
+            return Ok(false);
+        }
+        native[..4].copy_from_slice(&word.to_le_bytes());
+        Ok(true)
+    }
+
     /// Convert one admitted native message into caller-owned storage. Limit
     /// output.len() to the path budget. Random tails never exceed the window.
     pub fn encode(
