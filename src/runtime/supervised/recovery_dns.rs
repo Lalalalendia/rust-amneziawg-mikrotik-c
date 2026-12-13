@@ -128,7 +128,9 @@ impl Supervised {
         };
         let delay = refresh.recovery_delay();
         match self.begin_recovery_trial(epoch, decision, choice, now, delay) {
-            Ok(()) if matches!(decision, Decision::SwitchProfile(_)) => RefreshStatus::ProfileProbing,
+            Ok(()) if matches!(decision, Decision::SwitchProfile(_)) => {
+                RefreshStatus::ProfileProbing
+            }
             Ok(()) => RefreshStatus::RecoveryProbing,
             Err(error) => RefreshStatus::HandoffFailed(error),
         }

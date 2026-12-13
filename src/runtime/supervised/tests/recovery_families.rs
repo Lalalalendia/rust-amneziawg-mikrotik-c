@@ -2,7 +2,9 @@ use std::time::{Duration, Instant};
 
 use super::super::ResolvedHandoff;
 use super::lab::{Lab, empty, endpoint, packet, read};
-use super::{Activity, Candidates, Decision, ReplaceError, RouteChoice, SocketAddr, Status, Update};
+use super::{
+    Activity, Candidates, Decision, ReplaceError, RouteChoice, SocketAddr, Status, Update,
+};
 use crate::runtime::supervised::Supervised;
 
 fn step(
@@ -59,7 +61,12 @@ fn start(lab: &mut Lab, now: Instant, choice: RouteChoice) -> Status {
 }
 
 fn tick(lab: &mut Lab, now: Instant) -> Status {
-    step(&mut lab.service, now, |_, _| panic!("no new lookup"), |_, _| false)
+    step(
+        &mut lab.service,
+        now,
+        |_, _| panic!("no new lookup"),
+        |_, _| false,
+    )
 }
 
 #[test]
@@ -84,22 +91,32 @@ fn silent_preferred_family_yields_to_authorized_alternate_before_publication() {
     assert_eq!(tick(&mut lab, later), Status::RecoveryProbing);
     let (copy, spare) = read(&lab.v6);
     assert_eq!(copy, wire);
-    assert_eq!(lab.service.adapter().addresses().unwrap(), (lab.front, lab.back));
+    assert_eq!(
+        lab.service.adapter().addresses().unwrap(),
+        (lab.front, lab.back)
+    );
 
     let cookie = packet(103, 47, 64);
     lab.v6.send_to(&cookie, spare).unwrap();
     let approved = endpoint(&lab.v6).peer;
     assert!(matches!(
-        step(&mut lab.service, later, |_, _| None, |peer, data| {
-            peer == approved && data == packet(3, 47, 64)
-        }),
+        step(
+            &mut lab.service,
+            later,
+            |_, _| None,
+            |peer, data| { peer == approved && data == packet(3, 47, 64) }
+        ),
         Status::RecoveryReplaced(_)
     ));
-    assert_eq!(lab.service.adapter().addresses().unwrap(), (lab.front, spare));
+    assert_eq!(
+        lab.service.adapter().addresses().unwrap(),
+        (lab.front, spare)
+    );
     assert_eq!(read(&lab.client), (packet(3, 47, 64), lab.front));
     assert_eq!(lab.usage(), 2);
     assert_eq!(
-        lab.service.observe(&epoch, later, Activity::default(), |_| None),
+        lab.service
+            .observe(&epoch, later, Activity::default(), |_| None),
         Err(ReplaceError::Stale)
     );
 }
@@ -148,15 +165,17 @@ fn trusted_old_reply_cancels_the_verified_route_trial() {
     let epoch = lab.service.adapter().remote_epoch().unwrap();
     assert_eq!(start(&mut lab, now, choice), Status::RecoveryProbing);
     assert_eq!(
-        lab.service.observe_resolving(
-            &epoch,
-            now + Duration::from_secs(5),
-            Activity {
-                remote_replied: true,
-                ..Activity::default()
-            },
-            |_, _| panic!("reply cancels trial"),
-        ).unwrap(),
+        lab.service
+            .observe_resolving(
+                &epoch,
+                now + Duration::from_secs(5),
+                Activity {
+                    remote_replied: true,
+                    ..Activity::default()
+                },
+                |_, _| panic!("reply cancels trial"),
+            )
+            .unwrap(),
         Update::Hold
     );
     assert_eq!(lab.usage(), 2);

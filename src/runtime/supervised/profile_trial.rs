@@ -105,12 +105,12 @@ impl Supervised {
     ) -> Option<(RefreshStatus, Option<Poll>)> {
         let mut trial = self.recovery_trial.take()?;
         let decision = trial.decision;
-        let verdict = trial.probe.check(&self.adapter, now, &mut |peer, native| {
-            match decision {
+        let verdict = trial
+            .probe
+            .check(&self.adapter, now, &mut |peer, native| match decision {
                 Decision::SwitchProfile(stage) => approve_profile(stage, peer, native),
                 _ => approve_route(peer, native),
-            }
-        });
+            });
         if matches!(verdict, Ok(Verdict::Pending)) {
             let poll = trial.probe.forward(&mut self.adapter, now);
             self.recovery_trial = Some(trial);
