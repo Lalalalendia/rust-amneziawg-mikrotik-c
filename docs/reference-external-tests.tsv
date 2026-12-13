@@ -1,0 +1,22 @@
+path	scope	planned_stage	harness	prerequisites	acceptance	status
+tests/awg-gen.test.js	CLI generator	M10	offline-js	Node.js, jsdom, child processes, temporary files	CLI/web output and error contracts	not-executed
+tests/awg-ports.test.sh	Shell integration	M12	isolated-docker	Bash, Docker, isolated network namespaces and iptables	Isolated integration and cleanup	not-executed
+tests/conf3.0-awgconf.test.js	Client configuration serialization	M10/M11	offline-js	Node.js, jsdom	Representation consistency	not-executed
+tests/conf3.0-container-dns.test.js	Container DNS configuration	M10/M11	offline-js	Node.js, jsdom	DNS field and offline fixture checks	not-executed
+tests/conf3.0-dns.test.js	DNS configuration UI	M11	offline-js	Node.js, jsdom	DOM and generated configuration checks	not-executed
+tests/conf3.0-hubband.test.js	Server configuration consistency	M10/M11	offline-js	Node.js, jsdom	Cross-representation consistency	not-executed
+tests/conf3.0-image.test.js	Image selection and update lifecycle	M11/M13	offline-js	Node.js, jsdom	Generated text and offline update fixtures	not-executed
+tests/conf3.0-ipv6.test.js	IPv6 configuration	M10/M11	offline-js	Node.js, jsdom	IPv6 input and output contracts	not-executed
+tests/conf3.0-mtu.test.js	MTU configuration	M10/M11	offline-js	Node.js, jsdom	Boundary and size fixtures	not-executed
+tests/conf3.0-offline.test.js	Offline installation UI	M11/M13	offline-js	Node.js, jsdom	Offline workflow and retained archive fixtures	not-executed
+tests/conf3.0-perfcheck.test.js	Read-only pre-install diagnostics	M11/M14	offline-js	Node.js, jsdom	Diagnostics and settings consistency	not-executed
+tests/conf3.0-ports.test.js	Port configuration fields	M10/M11	offline-js	Node.js, jsdom	Parsing and serialization fixtures	not-executed
+tests/conf3.0-preflight.test.js	Prerequisite validation	M11/M15	offline-js	Node.js, jsdom	Guard checks before changes	not-executed
+tests/conf3.0-prep.test.js	Preparation UI	M11	offline-js	Node.js, jsdom	Visibility, localization and prerequisite text	not-executed
+tests/conf3.0-privileged.test.js	Capability compatibility	M11/M13	offline-js	Node.js, jsdom	Version and capability fixtures	not-executed
+tests/conf3.0-recovery.test.js	Update recovery contracts	M11/M13	offline-js	Node.js, jsdom	Failure recovery and retained state	not-executed
+tests/conf3.0-routing.test.js	Routing configuration consistency	M10/M11	offline-js	Node.js, jsdom	Generated configuration fixtures	not-executed
+tests/conf3.0-uninstall.test.js	Uninstall isolation	M11/M15	offline-js	Node.js, jsdom	Shared-resource preservation	not-executed
+tests/conf3.0-version.test.js	Version parsing	M11/M13	offline-js	Node.js, jsdom	Version compatibility fixtures	not-executed
+tests/conf3.0-warp.test.js	Configuration defaults	M10/M11	offline-js	Node.js, jsdom	Defaults and missing-field fixtures	not-executed
+tests/conf3.1.test.js	Versioned field serialization	M10/M11	offline-js	Node.js, jsdom	Field round-trip fixtures	not-executed
