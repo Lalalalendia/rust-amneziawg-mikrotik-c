@@ -6,15 +6,15 @@ use super::number::{NumberRange, range, signed};
 use super::templates::TemplateInputs;
 
 #[derive(Clone, Copy)]
-struct StageFields {
-    headers: [&'static str; 4],
-    padding: [&'static str; 4],
-    header_protection: &'static str,
+pub(super) struct StageFields {
+    pub(super) headers: [&'static str; 4],
+    pub(super) padding: [&'static str; 4],
+    pub(super) header_protection: &'static str,
     trailers: &'static str,
     templates: [&'static str; 5],
 }
 
-const FIELDS: [StageFields; 3] = [
+pub(super) const FIELDS: [StageFields; 3] = [
     StageFields {
         headers: ["AWG_FB_H1", "AWG_FB_H2", "AWG_FB_H3", "AWG_FB_H4"],
         padding: ["AWG_FB_S1", "AWG_FB_S2", "AWG_FB_S3", "AWG_FB_S4"],

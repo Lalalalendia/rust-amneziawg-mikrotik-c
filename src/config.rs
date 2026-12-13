@@ -12,3 +12,4 @@ pub mod performance;
 pub mod profile;
 pub mod recovery;
 pub mod templates;
+pub mod validation;
