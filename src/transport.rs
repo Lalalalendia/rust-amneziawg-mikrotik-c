@@ -82,6 +82,10 @@ impl UdpBridge {
         ))
     }
 
+    pub(crate) fn remote_peer(&self) -> SocketAddr {
+        self.remote.peer
+    }
+
     /// Open before retiring. The owner excludes concurrent polls. All admitted
     /// packets belong to the old pair, even when the new address is identical.
     pub(crate) fn replace_remote(&mut self, next: Endpoint) -> io::Result<(usize, usize)> {

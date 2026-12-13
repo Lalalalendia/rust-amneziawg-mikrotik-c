@@ -6,6 +6,9 @@ use std::time::{Duration, Instant};
 use super::component::ComponentError;
 use super::fixed::{Discarded, FixedAdapter, Poll, RemoteEpoch, ReplaceError};
 use super::lifecycle::StopReason;
+use super::refresh::{Refresh, RefreshStatus};
+use crate::config::general::GeneralConfig;
+use crate::dns::{Candidates, LookupError};
 use crate::failover::watchdog::{Activity, Decision, Watchdog};
 use crate::transport::Endpoint;
 
@@ -24,6 +27,7 @@ pub struct Supervised {
     watchdog: Watchdog,
     last: Instant,
     pending: Option<Decision>,
+    refresh: Option<Refresh>,
 }
 
 impl Supervised {
@@ -46,6 +50,7 @@ impl Supervised {
             watchdog,
             last: now,
             pending: None,
+            refresh: None,
         })
     }
 
@@ -55,6 +60,41 @@ impl Supervised {
 
     pub fn step(&mut self) -> Option<Poll> {
         self.adapter.step()
+    }
+
+    /// Enable one periodic system resolver. A zero interval or IP literal
+    /// leaves it disabled. Reconfiguration cannot create additional workers.
+    pub fn enable_dns(
+        &mut self,
+        config: &GeneralConfig,
+        timeout: Duration,
+        now: Instant,
+    ) -> Result<bool, LookupError> {
+        if self.refresh.is_some() {
+            return Err(LookupError::Busy);
+        }
+        self.refresh = Refresh::configure(&self.adapter, config, timeout, now)?;
+        Ok(self.refresh.is_some())
+    }
+
+    /// Drive DNS and both UDP directions without waiting for a lookup.
+    /// Use a monotonic clock. The caller authorizes the address and bind
+    /// policy. The selector must be nonblocking and may decline the change.
+    pub fn step_with_dns(
+        &mut self,
+        now: Instant,
+        choose: impl FnOnce(Candidates) -> Option<Endpoint>,
+    ) -> (RefreshStatus, Option<Poll>) {
+        let status = match &mut self.refresh {
+            None => RefreshStatus::Disabled,
+            Some(_) if self.pending.is_some() => RefreshStatus::Idle,
+            Some(refresh) => refresh.tick(&mut self.adapter, now, choose),
+        };
+        if matches!(status, RefreshStatus::Replaced(_)) {
+            self.watchdog.reset_remote();
+            self.last = now;
+        }
+        (status, self.step())
     }
 
     /// One complete observation per interval, captured against the remote epoch.
@@ -80,6 +120,9 @@ impl Supervised {
         if !matches!(decision, Decision::Reconnect | Decision::RetryPort { .. }) {
             return Ok(Update::Hold);
         }
+        if let Some(refresh) = &mut self.refresh {
+            refresh.reset(now);
+        }
         self.pending = Some(decision);
         let Some(endpoint) = choose(decision) else {
             return Ok(Update::AwaitingCandidate(decision));
@@ -91,6 +134,7 @@ impl Supervised {
 
     pub fn stop(&mut self, reason: StopReason) -> Result<(), ComponentError> {
         self.watchdog.stop();
+        self.refresh = None;
         self.pending = None;
         self.adapter.stop(reason)
     }

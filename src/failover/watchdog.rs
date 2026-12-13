@@ -79,6 +79,13 @@ impl Watchdog {
         self.unanswered = false;
     }
 
+    /// A DNS handoff starts a new observation history without recording a reply.
+    pub(crate) fn reset_remote(&mut self) {
+        self.clear_silence();
+        self.active_silence = 0;
+        self.hops = 0;
+    }
+
     /// Switch at most once per sample. A profile switch starts a new silence
     /// interval, so it cannot also trigger a second reconnect on the same tick.
     pub fn tick(&mut self, sample: Activity) -> Decision {
@@ -86,9 +93,7 @@ impl Watchdog {
             return Decision::Stopped;
         }
         if sample.remote_replied {
-            self.clear_silence();
-            self.active_silence = 0;
-            self.hops = 0;
+            self.reset_remote();
             return Decision::Hold;
         }
         if self.stages > 1 && (sample.client_sent || sample.initiation) {
