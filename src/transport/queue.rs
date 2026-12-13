@@ -45,14 +45,16 @@ pub struct Progress {
 }
 
 #[derive(Clone, Copy)]
-struct Entry {
+struct Entry<M> {
     length: usize,
     arrival: Instant,
+    tag: M,
 }
 
-pub(super) struct Queue {
+pub(super) struct Queue<M: Copy = ()> {
     slab: Vec<u8>,
-    entries: Vec<Entry>,
+    entries: Vec<Entry<M>>,
+    vacant: M,
     stride: usize,
     max_age: Duration,
     head: usize,
@@ -71,6 +73,27 @@ fn filled<T: Clone>(size: usize, value: T) -> io::Result<Vec<T>> {
 
 impl Queue {
     pub(super) fn new(limits: Limits) -> io::Result<Self> {
+        Self::with_tag(limits, ())
+    }
+
+    pub(super) fn poll(
+        &mut self,
+        now: Instant,
+        read: impl FnOnce(&mut [u8]) -> io::Result<usize>,
+        send: impl FnOnce(&[u8]) -> io::Result<usize>,
+    ) -> Progress {
+        self.poll_tagged(
+            now,
+            |slot| read(slot).map(|size| (size, ())),
+            |packet, ()| send(packet),
+        )
+    }
+}
+
+impl<M: Copy> Queue<M> {
+    /// Allocate payload and route metadata once. A vacant tag is never sent;
+    /// each successful admission replaces it with the datagram's own tag.
+    pub(super) fn with_tag(limits: Limits, vacant: M) -> io::Result<Self> {
         if !(1..=MAX_SLOTS).contains(&limits.slots)
             || !(1..=MAX_PAYLOAD).contains(&limits.max_payload)
             || limits.max_age.is_zero()
@@ -85,10 +108,12 @@ impl Queue {
         let entry = Entry {
             length: 0,
             arrival: Instant::now(),
+            tag: vacant,
         };
         Ok(Self {
             slab: filled(size, 0)?,
             entries: filled(limits.slots, entry)?,
+            vacant,
             stride,
             max_age: limits.max_age,
             head: 0,
@@ -102,6 +127,10 @@ impl Queue {
         let discarded = self.count;
         if discarded != 0 {
             self.slab.as_mut_slice().zeroize();
+            for entry in &mut self.entries {
+                entry.length = 0;
+                entry.tag = self.vacant;
+            }
             self.head = 0;
             self.count = 0;
             self.bytes = 0;
@@ -112,7 +141,7 @@ impl Queue {
     fn receive(
         &mut self,
         now: Instant,
-        read: impl FnOnce(&mut [u8]) -> io::Result<usize>,
+        read: impl FnOnce(&mut [u8]) -> io::Result<(usize, M)>,
     ) -> Receive {
         if self.count == self.entries.len() {
             return Receive::Backpressure;
@@ -121,10 +150,11 @@ impl Queue {
         let start = tail * self.stride;
         let slot = &mut self.slab[start..start + self.stride];
         match read(slot) {
-            Ok(length) if length < self.stride => {
+            Ok((length, tag)) if length < self.stride => {
                 self.entries[tail] = Entry {
                     length,
                     arrival: now,
+                    tag,
                 };
                 self.count += 1;
                 self.bytes += length;
@@ -145,18 +175,22 @@ impl Queue {
     fn transmit(
         &mut self,
         now: Instant,
-        send: impl FnOnce(&[u8]) -> io::Result<usize>,
+        send: impl FnOnce(&[u8], M) -> io::Result<usize>,
     ) -> Transmit {
         if self.count == 0 {
             return Transmit::Idle;
         }
-        let Entry { length, arrival } = self.entries[self.head];
+        let Entry {
+            length,
+            arrival,
+            tag,
+        } = self.entries[self.head];
         let start = self.head * self.stride;
         let packet = &mut self.slab[start..start + length];
         let outcome = if now.saturating_duration_since(arrival) >= self.max_age {
             Transmit::Expired(length)
         } else {
-            match send(packet) {
+            match send(packet, tag) {
                 Ok(n) if n == length => Transmit::Sent(n),
                 Ok(n) => Transmit::ShortWrite(n),
                 Err(error) => match error.kind() {
@@ -168,17 +202,22 @@ impl Queue {
             }
         };
         packet.zeroize();
+        self.entries[self.head].length = 0;
+        self.entries[self.head].tag = self.vacant;
         self.head = (self.head + 1) % self.entries.len();
         self.count -= 1;
         self.bytes -= length;
         outcome
     }
 
-    pub(super) fn poll(
+    /// The retry callback receives the original bytes and immutable tag.
+    /// The caller must revalidate that tag before every actual send.
+    /// A stale route can return PermissionDenied to retire only its packet.
+    pub(super) fn poll_tagged(
         &mut self,
         now: Instant,
-        read: impl FnOnce(&mut [u8]) -> io::Result<usize>,
-        send: impl FnOnce(&[u8]) -> io::Result<usize>,
+        read: impl FnOnce(&mut [u8]) -> io::Result<(usize, M)>,
+        send: impl FnOnce(&[u8], M) -> io::Result<usize>,
     ) -> Progress {
         Progress {
             receive: self.receive(now, read),
@@ -189,7 +228,7 @@ impl Queue {
     }
 }
 
-impl Drop for Queue {
+impl<M: Copy> Drop for Queue<M> {
     fn drop(&mut self) {
         self.slab.zeroize();
     }
