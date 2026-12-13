@@ -24,10 +24,11 @@ pub enum Event {
     ShutdownStarted,
     ShutdownCompleted,
     StorageReset,
+    ComponentFailed,
 }
 
 impl Event {
-    pub(crate) const COUNT: usize = 7;
+    pub(crate) const COUNT: usize = 8;
 
     pub(crate) const fn slot(self) -> usize {
         match self {
@@ -38,6 +39,7 @@ impl Event {
             Self::ShutdownStarted => 4,
             Self::ShutdownCompleted => 5,
             Self::StorageReset => 6,
+            Self::ComponentFailed => 7,
         }
     }
 
@@ -46,7 +48,8 @@ impl Event {
             Self::RuntimeUnavailable
             | Self::ConfigurationRejected
             | Self::ResourceLimit
-            | Self::IoFailure => Severity::Error,
+            | Self::IoFailure
+            | Self::ComponentFailed => Severity::Error,
             Self::ShutdownStarted | Self::ShutdownCompleted => Severity::Info,
             Self::StorageReset => Severity::Debug,
         }
@@ -61,6 +64,7 @@ impl Event {
             Self::ShutdownStarted => "shutdown_started",
             Self::ShutdownCompleted => "shutdown_completed",
             Self::StorageReset => "storage_reset",
+            Self::ComponentFailed => "component_failed",
         }
     }
 
@@ -74,6 +78,7 @@ impl Event {
             Self::ShutdownStarted => b"INFO: shutdown_started\n",
             Self::ShutdownCompleted => b"INFO: shutdown_completed\n",
             Self::StorageReset => b"DEBUG: storage_reset\n",
+            Self::ComponentFailed => b"ERROR: component_failed\n",
         }
     }
 }

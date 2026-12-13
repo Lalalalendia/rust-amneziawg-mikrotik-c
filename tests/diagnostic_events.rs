@@ -2,7 +2,7 @@ use std::io::{self, ErrorKind, Write};
 
 use awg_proxy_rust::metrics::diagnostics::{Event, MAX_RECORD_BYTES, Severity, emit};
 
-const EVENTS: [(Event, Severity, &str, &[u8]); 7] = [
+const EVENTS: [(Event, Severity, &str, &[u8]); 8] = [
     (
         Event::RuntimeUnavailable,
         Severity::Error,
@@ -45,6 +45,12 @@ const EVENTS: [(Event, Severity, &str, &[u8]); 7] = [
         "storage_reset",
         b"DEBUG: storage_reset\n",
     ),
+    (
+        Event::ComponentFailed,
+        Severity::Error,
+        "component_failed",
+        b"ERROR: component_failed\n",
+    ),
 ];
 
 #[test]
@@ -68,16 +74,16 @@ fn every_record_has_a_stable_code_and_bounded_static_line() {
 #[test]
 fn all_verbosity_levels_match_the_expected_event_matrix() {
     let matrix = [
-        (None, [false; 7]),
+        (None, [false; 8]),
         (
             Some(Severity::Error),
-            [true, true, true, true, false, false, false],
+            [true, true, true, true, false, false, false, true],
         ),
         (
             Some(Severity::Info),
-            [true, true, true, true, true, true, false],
+            [true, true, true, true, true, true, false, true],
         ),
-        (Some(Severity::Debug), [true; 7]),
+        (Some(Severity::Debug), [true; 8]),
     ];
     for (level, expected) in matrix {
         for ((event, _, _, record), enabled) in EVENTS.into_iter().zip(expected) {

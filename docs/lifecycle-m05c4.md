@@ -1,0 +1,9 @@
+# M05C4 — local accounting and diagnostic integration
+
+Compose the existing lifecycle, resource ledger and diagnostic counters without changing ownership rules. The controller admits logical reservations during initialization and operation only. Once a stop or failure has been recorded, admission is closed. Completion of a stop requires zero outstanding recorded units; release remains possible after failure to reconcile confirmed cleanup. This never changes the original failure into a successful shutdown.
+
+Changed shutdown and failure transitions yield a fixed diagnostic event and increment its counter exactly once. Repeated notices and invalid transitions do not count as successful events. Limit rejections increment the resource-limit counter without modifying the usage ledger. Add ComponentFailed as the eighth fixed diagnostic event rather than falsely classifying every component failure as an I/O failure. Update the original event record, filter and independence tests accordingly.
+
+Actual acquisition, ownership and release of external resources are outside this model; the caller records operations honestly. The model does not itself enforce external resource ceilings, execute workers, measure RSS, wait for deadlines, or guarantee cleanup. Logging remains optional and caller-owned, so a failed or suppressed diagnostic does not undo a recorded state transition. No network or operational protocol changes, new dependencies or unsafe.
+
+Six integration tests cover outstanding units, duplicate notices, failure and late release, limit rejection, all 165 small-budget drain scenarios and logging failure independence. The updated diagnostic filter matrix has 32 combinations and counter independence has 64 pairs. M05C is still open pending real component ownership and shutdown evidence. Runtime availability remains false.
