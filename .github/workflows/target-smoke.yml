@@ -4,6 +4,9 @@ on:
     paths:
       - '.github/workflows/target-smoke.yml'
       - 'tools/target_smoke.sh'
+      - 'src/runtime/refresh.rs'
+      - 'src/dns/worker.rs'
+      - 'tests/fixed_adapter.rs'
       - 'Cargo.toml'
       - 'Cargo.lock'
   workflow_dispatch:

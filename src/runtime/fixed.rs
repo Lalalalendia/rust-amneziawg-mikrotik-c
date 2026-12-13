@@ -152,6 +152,10 @@ impl FixedAdapter {
         })
     }
 
+    pub(super) fn remote_peer(&self) -> Option<SocketAddr> {
+        self.live.as_ref().map(|live| live.udp.remote_peer())
+    }
+
     pub(super) fn active_mode(&self) -> Option<Mode> {
         self.live.as_ref().map(|live| {
             if live.normal {
