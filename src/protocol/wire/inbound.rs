@@ -26,11 +26,7 @@ fn word(bytes: &[u8]) -> Option<u32> {
 }
 
 impl WireProfile {
-    fn type_mask(
-        &self,
-        wire: &[u8],
-        stream: Option<&mut [u8; 16]>,
-    ) -> Result<u32, FrameError> {
+    fn type_mask(&self, wire: &[u8], stream: Option<&mut [u8; 16]>) -> Result<u32, FrameError> {
         let Some(key) = &self.key else { return Ok(0) };
         let nonce = wire.first_chunk().ok_or(FrameError::UnknownFrame)?;
         let bytes = stream.ok_or(FrameError::Stream)?;
@@ -48,13 +44,12 @@ impl WireProfile {
         // The classifier used the first 12 bytes of this same datagram
         // as nonce. Reuse its first 16 stream bytes only for transport.
         // A short prefix and every other kind keep the old crypt path.
-        if kind == MessageKind::Transport
-            && prefix.len() >= 12
-            && let Some(bytes) = stream
+        if let Some(bytes) =
+            stream.filter(|_| kind == MessageKind::Transport && prefix.len() >= 12)
         {
             let header = body.get_mut(..16).ok_or(FrameError::Size)?;
             for (byte, mask) in header.iter_mut().zip(bytes) {
-                *byte ^= mask;
+                *byte ^= *mask;
             }
             return Ok(());
         }
