@@ -13,6 +13,8 @@ use crate::dns::{Candidates, LookupError};
 use crate::failover::watchdog::{Activity, Decision, Watchdog};
 use crate::transport::Endpoint;
 
+pub mod driver;
+
 const INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
