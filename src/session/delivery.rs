@@ -21,7 +21,8 @@ pub enum Target {
 pub struct Delivery<'a> {
     native: NativeMessage<'a>,
     ticket: Ticket,
-    server: Option<u32>,
+    binding_revision: u64,
+    planned_at: Instant,
 }
 
 impl Delivery<'_> {
@@ -97,7 +98,8 @@ impl Sessions {
         Ok(Delivery {
             native,
             ticket,
-            server: entry.server,
+            binding_revision: entry.binding_revision,
+            planned_at: now,
         })
     }
 
@@ -106,7 +108,7 @@ impl Sessions {
     /// binding for that peer. No table mutation or fallback on failure.
     pub fn resolve_delivery(&self, plan: &Delivery<'_>, now: Instant) -> Option<Route> {
         let entry = self.delivery_entry(plan.ticket, now).ok()?;
-        if entry.server != plan.server {
+        if now < plan.planned_at || entry.binding_revision != plan.binding_revision {
             return None;
         }
         if matches!(plan.native.header(), NativeHeader::Initiation { .. })

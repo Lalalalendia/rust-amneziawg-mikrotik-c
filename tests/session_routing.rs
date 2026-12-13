@@ -214,7 +214,7 @@ fn approved_delivery_uses_exact_ticket_and_response_binding() {
     let planned = table
         .plan_approved_delivery(message(&response), Target::Session(first), now)
         .unwrap();
-    assert_eq!(planned.native(), response);
+    assert_eq!(planned.native(), response.as_slice());
     assert!(table.resolve_delivery(&planned, now) == Some(a));
     assert!(table.resolve_delivery(&early, now).is_none());
     let payload = table
@@ -313,6 +313,9 @@ fn approved_delivery_rechecks_epoch_binding_and_deadline() {
     assert!(table.resolve_delivery(&plan, now + TTL).is_none());
     table.bind_server(old, 101, now).unwrap();
     assert!(table.resolve_delivery(&plan, now).is_none());
+    table.bind_server(old, 100, now).unwrap();
+    assert!(table.resolve_delivery(&plan, now).is_none());
+    table.bind_server(old, 101, now).unwrap();
     let fresh = table
         .plan_approved_delivery(message(&data), Target::Session(old), now)
         .unwrap();

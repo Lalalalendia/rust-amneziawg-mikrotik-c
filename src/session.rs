@@ -41,6 +41,7 @@ pub struct Route {
 struct Entry {
     client: u32,
     server: Option<u32>,
+    binding_revision: u64,
     last_counter: Option<u64>,
     generation: u64,
     route: Route,
@@ -183,6 +184,7 @@ impl Sessions {
             generation,
             touched: now,
             server: self.slots[slot].and_then(|e| e.server),
+            binding_revision: self.slots[slot].map_or(0, |e| e.binding_revision),
             last_counter: self.slots[slot].and_then(|e| e.last_counter),
         });
         Ok(Ticket {
@@ -242,6 +244,11 @@ impl Sessions {
             return Err(SessionError::Capacity);
         }
         if current.server != Some(server) {
+            // A -> B -> A cannot resurrect a previously queued route.
+            current.binding_revision = current
+                .binding_revision
+                .checked_add(1)
+                .ok_or(SessionError::GenerationExhausted)?;
             self.remove(ticket.slot);
             current.server = Some(server);
             current.last_counter = None;
