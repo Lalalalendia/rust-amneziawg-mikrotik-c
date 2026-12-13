@@ -1,0 +1,82 @@
+c_test	coverage	rust_test	boundary
+test_outbound_handshake_init	deferred	-	Reference test only; no accepted equivalent asserted.
+test_outbound_handshake_response	deferred	-	Reference test only; no accepted equivalent asserted.
+test_outbound_cookie_reply	deferred	-	Reference test only; no accepted equivalent asserted.
+test_outbound_transport_data	deferred	-	Reference test only; no accepted equivalent asserted.
+test_inbound_handshake_init	deferred	-	Reference test only; no accepted equivalent asserted.
+test_inbound_handshake_response	deferred	-	Reference test only; no accepted equivalent asserted.
+test_inbound_cookie_reply	deferred	-	Reference test only; no accepted equivalent asserted.
+test_inbound_transport_data	deferred	-	Reference test only; no accepted equivalent asserted.
+test_roundtrip_init	deferred	-	Reference test only; no accepted equivalent asserted.
+test_roundtrip_response	deferred	-	Reference test only; no accepted equivalent asserted.
+test_roundtrip_cookie	deferred	-	Reference test only; no accepted equivalent asserted.
+test_roundtrip_transport	deferred	-	Reference test only; no accepted equivalent asserted.
+test_generate_junk	deferred	-	Reference test only; no accepted equivalent asserted.
+test_generate_junk_zero_jc	deferred	-	Reference test only; no accepted equivalent asserted.
+test_inbound_drops_unknown	partial	tests/native_message.rs::full_type_word_is_checked_instead_of_low_byte_only	Native structural rejection only; inbound transformation and routing policy remain untested.
+test_inbound_drops_too_short	partial	tests/native_message.rs::every_length_through_reference_buffer_boundary	Native length rejection only; inbound transform not exercised.
+test_no_padding_s1_zero	deferred	-	Reference test only; no accepted equivalent asserted.
+test_no_padding_s2_zero	deferred	-	Reference test only; no accepted equivalent asserted.
+test_outbound_too_short	partial	tests/native_message.rs::every_length_through_reference_buffer_boundary	Structural parser rejects truncated input; reference outbound passthrough policy is not implemented.
+test_hrange_pick_contains	deferred	-	Reference test only; no accepted equivalent asserted.
+test_config_validate_accepts_safe_limits	partial	tests/profile_validation.rs::shared_reference_cases	Shared numerical profile bounds, not complete runtime configuration equivalence.
+test_config_validate_rejects_unsafe_padding	partial	tests/profile_validation.rs::shared_reference_cases	Shared invalid and overflowing numeric padding bounds.
+test_config_validate_rejects_overlapping_hranges	partial	tests/profile_validation.rs::shared_reference_cases	Shared overlapping and touching range rejection.
+test_dual_profile_switch	deferred	-	Reference test only; no accepted equivalent asserted.
+test_outbound_cookie_with_s3	deferred	-	Reference test only; no accepted equivalent asserted.
+test_outbound_transport_with_s4	deferred	-	Reference test only; no accepted equivalent asserted.
+test_inbound_scanning_s3	deferred	-	Reference test only; no accepted equivalent asserted.
+test_inbound_scanning_s4	deferred	-	Reference test only; no accepted equivalent asserted.
+test_inbound_hrange_accept	deferred	-	Reference test only; no accepted equivalent asserted.
+test_inbound_hrange_reject	deferred	-	Reference test only; no accepted equivalent asserted.
+test_roundtrip_v2	deferred	-	Reference test only; no accepted equivalent asserted.
+test_v1_backward	deferred	-	Reference test only; no accepted equivalent asserted.
+test_v2_false_positive	deferred	-	Reference test only; no accepted equivalent asserted.
+test_cps_without_junk	deferred	-	Reference test only; no accepted equivalent asserted.
+test_server_init_peer_resolution	deferred	-	Reference test only; no accepted equivalent asserted.
+test_server_response_peer_resolution_single_direct	deferred	-	Reference test only; no accepted equivalent asserted.
+test_server_response_peer_resolution_two_direct_clients	deferred	-	Reference test only; no accepted equivalent asserted.
+test_server_response_peer_resolution_mixed_direct_and_proxy_fallback	deferred	-	Reference test only; no accepted equivalent asserted.
+test_mac1_outbound_init_normal	deferred	-	Reference test only; no accepted equivalent asserted.
+test_mac1_outbound_response_normal	deferred	-	Reference test only; no accepted equivalent asserted.
+test_mac1_outbound_init_server	deferred	-	Reference test only; no accepted equivalent asserted.
+test_mac1_outbound_response_server	deferred	-	Reference test only; no accepted equivalent asserted.
+test_mac1_inbound_init_normal	deferred	-	Reference test only; no accepted equivalent asserted.
+test_mac1_inbound_response_normal	deferred	-	Reference test only; no accepted equivalent asserted.
+test_mac1_inbound_init_server	deferred	-	Reference test only; no accepted equivalent asserted.
+test_mac1_inbound_response_server	deferred	-	Reference test only; no accepted equivalent asserted.
+test_mac1key_null_when_no_pub	deferred	-	Reference test only; no accepted equivalent asserted.
+test_mac1_roundtrip_normal	deferred	-	Reference test only; no accepted equivalent asserted.
+test_mac1_roundtrip_server	deferred	-	Reference test only; no accepted equivalent asserted.
+test_mac1_reverse_mode	deferred	-	Reference test only; no accepted equivalent asserted.
+test_hp_roundtrip_init	deferred	-	Reference test only; no accepted equivalent asserted.
+test_hp_padding_is_not_a_clone_of_caller_prng	deferred	-	Reference test only; no accepted equivalent asserted.
+test_hp_nonce_differs_between_packets	deferred	-	Reference test only; no accepted equivalent asserted.
+test_reference_accepts_v1	deferred	-	Reference test only; no accepted equivalent asserted.
+test_reference_accepts_v1_5	deferred	-	Reference test only; no accepted equivalent asserted.
+test_reference_accepts_v2	deferred	-	Reference test only; no accepted equivalent asserted.
+test_reference_accepts_v3	deferred	-	Reference test only; no accepted equivalent asserted.
+test_reference_rejects_wrong_hp_key	deferred	-	Reference test only; no accepted equivalent asserted.
+test_hp_roundtrip_response	deferred	-	Reference test only; no accepted equivalent asserted.
+test_hp_roundtrip_cookie	deferred	-	Reference test only; no accepted equivalent asserted.
+test_hp_roundtrip_transport	deferred	-	Reference test only; no accepted equivalent asserted.
+test_hp_transport_encrypts_header_only	deferred	-	Reference test only; no accepted equivalent asserted.
+test_hp_inbound_type_detection	deferred	-	Reference test only; no accepted equivalent asserted.
+test_hp_validate_rejects_s_below_12	partial	tests/profile_validation.rs::shared_reference_cases	Shared minimum and invalid numeric bounds; no cryptographic transformation exercised.
+test_hp_off_matches_v2	deferred	-	Reference test only; no accepted equivalent asserted.
+test_hp_nonce_uniqueness	deferred	-	Reference test only; no accepted equivalent asserted.
+test_multi_profile_switch	deferred	-	Reference test only; no accepted equivalent asserted.
+test_rt_outbound_appends_trailer	deferred	-	Reference test only; no accepted equivalent asserted.
+test_rt_inbound_accepts_trailer	deferred	-	Reference test only; no accepted equivalent asserted.
+test_rt_inbound_rejects_trailer_when_off	deferred	-	Reference test only; no accepted equivalent asserted.
+test_rt_window_grows_with_traffic	deferred	-	Reference test only; no accepted equivalent asserted.
+test_rt_trailer_never_overflows_buffer	deferred	-	Reference test only; no accepted equivalent asserted.
+test_disable_cookies_drops_cookie_only	deferred	-	Reference test only; no accepted equivalent asserted.
+test_cookies_pass_when_enabled	deferred	-	Reference test only; no accepted equivalent asserted.
+test_rt_is_per_profile	deferred	-	Reference test only; no accepted equivalent asserted.
+test_rt_wide_h_response_stays_response	deferred	-	Reference test only; no accepted equivalent asserted.
+test_rt_wide_h_init_stays_init	deferred	-	Reference test only; no accepted equivalent asserted.
+test_rt_wide_h_transport_is_not_a_handshake	deferred	-	Reference test only; no accepted equivalent asserted.
+test_rt_unproved_is_the_last_resort	deferred	-	Reference test only; no accepted equivalent asserted.
+test_rt_without_key_keeps_old_order	deferred	-	Reference test only; no accepted equivalent asserted.
+test_rt_off_needs_no_mac1	deferred	-	Reference test only; no accepted equivalent asserted.
