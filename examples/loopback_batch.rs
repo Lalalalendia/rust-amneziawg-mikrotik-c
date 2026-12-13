@@ -730,6 +730,49 @@ mod linux {
         }
 
         #[test]
+        fn gro_reader_maps_each_native_datagram_without_copying_into_input_slots() {
+            let sender = UdpSocket::bind(local(0)).unwrap();
+            let sink = UdpSocket::bind(local(0)).unwrap();
+            sink.set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            let input = socket(0, sender.local_addr().unwrap().port()).unwrap();
+            let output = socket(0, sink.local_addr().unwrap().port()).unwrap();
+            sender.connect(input.local_addr().unwrap()).unwrap();
+            let profile = test_profile();
+            let mut batch = MappedBatch::<4>::new();
+            batch.gro = Some(super::super::gro::Reader::new(&input, true).unwrap());
+            let slots = std::array::from_fn::<_, 5, _>(|i| native_packet(i as u64));
+            let lengths = [64, 64, 64, 64, 32];
+            let mut gso = true;
+            let result = super::super::gso::try_send(&sender, &slots, &lengths, &mut gso, None);
+            match result.unwrap() {
+                Some(5) => {}
+                None => {
+                    for (slot, &length) in slots.iter().zip(&lengths) {
+                        sender.send(&slot[..length]).unwrap();
+                    }
+                }
+                other => panic!("unexpected send result: {other:?}"),
+            }
+            let deadline = Instant::now() + Duration::from_secs(1);
+            let mut sent = 0;
+            while sent < slots.len() && Instant::now() < deadline {
+                let (_, count) = batch.step_counts(&input, &output, &profile, true).unwrap();
+                sent += count;
+            }
+            assert_eq!(sent, slots.len());
+            assert!(batch.input.slots.iter().flatten().all(|&byte| byte == 0));
+            let mut wire = [0; 64];
+            let mut restored = [0; 64];
+            for (slot, &length) in slots.iter().zip(&lengths) {
+                let size = sink.recv(&mut wire).unwrap();
+                assert_eq!(size, length);
+                let decoded = profile.decode(&wire[..size], &mut restored).unwrap();
+                assert_eq!(&restored[..decoded.length], &slot[..length]);
+            }
+        }
+
+        #[test]
         fn mapped_batch_round_trip_and_retirement() {
             let profile = test_profile();
             let mut forward = MappedBatch::<SLOTS>::new();
