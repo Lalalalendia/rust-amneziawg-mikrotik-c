@@ -124,11 +124,10 @@ def measure(name, backend, binary, helper, cpus, direction, size, rate, report=N
             body = payload(size)
             prime(client, server, front, remote, helper, body)
             if direction == "outbound":
-                result = collect(proc, client, server, front, remote, (4, 400),
-                                 body, rate, cpus[2], helper, source_gso=source_gso)
+                flow = (client, server, front, remote, (4, 400))
             else:
-                result = collect(proc, server, client, remote, front, (400, 4),
-                                 body, rate, cpus[2], helper)
+                flow = (server, client, remote, front, (400, 4))
+            result = collect(proc, *flow, body, rate, cpus[2], helper, source_gso=source_gso)
             if instrumented:
                 if report is None:
                     raise RuntimeError("missing offload report destination")

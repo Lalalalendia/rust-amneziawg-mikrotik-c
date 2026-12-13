@@ -29,7 +29,7 @@ jobs:
         run: |
           cargo +1.100.1 test --locked --example loopback_batch
           python3 -m unittest discover -s tools -p 'test_gso*.py'
-          python3 -m unittest discover -s tools -p 'test_gro_report.py'
+          python3 -m unittest discover -s tools -p 'test_gro*.py'
       - name: Build frozen reference and fixture verifier
         run: |
           mkdir results
@@ -138,6 +138,16 @@ jobs:
                   if row['backend'] == 'recvmsg_8':
                       assert n['enabled'] == n['aggregates'] == 0
               assert actual_rx == expected_rx
+              for direction in ('outbound', 'inbound'):
+                  loaded = [r for r in rx if r['backend'] == 'gro_8'
+                            and r['direction'] == r['load_direction'] == direction]
+                  active = sum(r['enabled'] == '1' and int(r['aggregates']) > 0
+                               for r in loaded)
+                  totals = {k: sum(int(r[k]) for r in loaded)
+                            for k in ('calls', 'messages', 'aggregates', 'segments')}
+                  print(f'{profile} {direction}: GRO active {active}/{len(loaded)} {totals}')
+                  if active != 18 or len(loaded) != 18:
+                      raise ValueError(f'grouped source failed to activate GRO for {direction}')
               print(f'{profile}: {len(rx)} GRO counter reports validated')
               print(f'{profile}: {len(stats)} directional counter reports validated')
               print(f'{profile}: {len(rows)} samples and 20 direct controls validated')
