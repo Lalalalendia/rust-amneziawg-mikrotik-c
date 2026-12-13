@@ -1,11 +1,17 @@
-//! Linux-only bounded, codec-free UDP batching experiment on localhost.
+//! Linux-only bounded UDP batching experiments on localhost.
 #[cfg(target_os = "linux")]
 mod linux {
+    use std::collections::BTreeMap;
     use std::io::{self, ErrorKind};
     use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
     use std::os::fd::AsRawFd;
     use std::time::{Duration, Instant};
 
+    use awg_proxy_rust::config::general::Mode;
+    use awg_proxy_rust::config::input::ConfigInput;
+    use awg_proxy_rust::config::profile_set::{ProfileAdmission, ProfileSet};
+    use awg_proxy_rust::config::validation::JunkBudget;
+    use awg_proxy_rust::protocol::wire::WireProfile;
     use zeroize::Zeroize;
 
     const SLOTS: usize = 8;
@@ -156,6 +162,114 @@ mod linux {
         }
     }
 
+    // Separate input and output slabs: preserve the existing checked codec
+    // and measure batching before attempting an in-place transformation.
+    struct MappedBatch {
+        input: Batch,
+        output: Batch,
+    }
+
+    impl MappedBatch {
+        fn new() -> Self {
+            Self {
+                input: Batch::new(),
+                output: Batch::new(),
+            }
+        }
+
+        fn convert(&mut self, profile: &WireProfile, encode: bool) -> io::Result<()> {
+            assert!(self.output.empty());
+            let mut count = 0;
+            for i in self.input.head..self.input.end {
+                let input = &self.input.slots[i][..self.input.lengths[i]];
+                let output = &mut self.output.slots[count][..CAP];
+                let frame = if encode {
+                    profile.encode(input, output, CAP)
+                } else {
+                    profile.decode(input, output)
+                }
+                .map_err(|_| ErrorKind::InvalidData)?;
+                if frame.prelude_required || frame.length > CAP {
+                    return Err(ErrorKind::InvalidData.into());
+                }
+                self.output.lengths[count] = frame.length;
+                count += 1;
+            }
+            // Publish only after every conversion succeeds; on error the
+            // experiment terminates without transmitting a partial batch.
+            self.output.admitted = self.input.admitted;
+            self.output.head = 0;
+            self.output.end = count;
+            self.input.retire(count);
+            Ok(())
+        }
+
+        fn step(
+            &mut self,
+            from: &UdpSocket,
+            to: &UdpSocket,
+            profile: &WireProfile,
+            encode: bool,
+        ) -> io::Result<usize> {
+            let mut received = 0;
+            if self.output.empty() {
+                received = self.input.receive(from)?;
+                if received != 0 {
+                    self.convert(profile, encode)?;
+                }
+            }
+            Ok(received + self.output.transmit(to)?)
+        }
+    }
+
+    fn wire_profile(values: &BTreeMap<String, String>) -> io::Result<WireProfile> {
+        let input = ConfigInput::new(values);
+        let profiles = ProfileSet::parse(
+            &input,
+            Mode::Normal,
+            ProfileAdmission {
+                junk: JunkBudget {
+                    max_packets: 0,
+                    max_datagram_bytes: 0,
+                    max_total_bytes: 0,
+                },
+                peer_file: None,
+            },
+        )
+        .map_err(|_| ErrorKind::InvalidInput)?;
+        let keys = profiles.keys();
+        if profiles.summary().profile_count != 1
+            || profiles.primary().junk_count != 0
+            || profiles.templates().values.iter().any(Option::is_some)
+            || *keys.server.as_bytes() == [0; 32]
+            || keys
+                .client
+                .as_ref()
+                .is_none_or(|key| *key.as_bytes() == [0; 32])
+        {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        WireProfile::new(&profiles, Mode::Normal, 0).map_err(|_| ErrorKind::InvalidInput.into())
+    }
+
+    fn run_mapped(local: &UdpSocket, remote: &UdpSocket) -> io::Result<()> {
+        let values = std::env::vars()
+            .filter(|(key, _)| key.starts_with("AWG_"))
+            .collect();
+        let profile = wire_profile(&values)?;
+        let mut outbound = MappedBatch::new();
+        let mut inbound = MappedBatch::new();
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(20) {
+            let progress = outbound.step(local, remote, &profile, true)?
+                + inbound.step(remote, local, &profile, false)?;
+            if progress == 0 && outbound.output.empty() && inbound.output.empty() {
+                wait_readable(local, remote)?;
+            }
+        }
+        Ok(())
+    }
+
     fn local(port: u16) -> SocketAddr {
         SocketAddr::from((Ipv4Addr::LOCALHOST, port))
     }
@@ -190,6 +304,9 @@ mod linux {
         assert!(ports.len() == 3 && !ports.contains(&0));
         let local = socket(ports[0], ports[1])?;
         let remote = socket(0, ports[2])?;
+        if std::env::var_os("AWG_TEST_BATCH_MAP").is_some() {
+            return run_mapped(&local, &remote);
+        }
         let wait = std::env::var_os("AWG_TEST_BATCH_WAIT").is_some();
         let mut outbound = Batch::new();
         let mut inbound = Batch::new();
@@ -206,6 +323,74 @@ mod linux {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        fn test_profile() -> WireProfile {
+            use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+            let mut values = BTreeMap::new();
+            values.insert("AWG_SERVER_PUB".into(), STANDARD.encode([17; 32]));
+            values.insert("AWG_CLIENT_PUB".into(), STANDARD.encode([34; 32]));
+            values.insert("AWG_JC".into(), "0".into());
+            values.insert("AWG_JMIN".into(), "1".into());
+            values.insert("AWG_JMAX".into(), "8".into());
+            for i in 1..=4 {
+                values.insert(format!("AWG_S{i}"), "0".into());
+                values.insert(format!("AWG_H{i}"), (100 * i).to_string());
+            }
+            wire_profile(&values).unwrap()
+        }
+
+        fn native_packet(sequence: u64) -> [u8; 64] {
+            let mut packet = [0x59; 64];
+            packet[..4].copy_from_slice(&4u32.to_le_bytes());
+            packet[4..8].copy_from_slice(&1u32.to_le_bytes());
+            packet[8..16].copy_from_slice(&sequence.to_le_bytes());
+            packet
+        }
+
+        #[test]
+        fn mapped_batch_round_trip_and_retirement() {
+            let profile = test_profile();
+            let mut forward = MappedBatch::new();
+            let mut reverse = MappedBatch::new();
+            for i in 0..SLOTS {
+                let native = native_packet(i as u64);
+                forward.input.slots[i][..64].copy_from_slice(&native);
+                forward.input.lengths[i] = 64;
+            }
+            forward.input.end = SLOTS;
+            forward.convert(&profile, true).unwrap();
+            assert!(forward.input.empty());
+            for i in 0..SLOTS {
+                assert_eq!(&forward.input.slots[i][..64], &[0; 64]);
+                let wire = &forward.output.slots[i][..64];
+                assert_eq!(&wire[..4], &400u32.to_le_bytes());
+                assert_eq!(&wire[4..], &native_packet(i as u64)[4..]);
+                reverse.input.slots[i][..64].copy_from_slice(wire);
+                reverse.input.lengths[i] = 64;
+            }
+            reverse.input.end = SLOTS;
+            reverse.convert(&profile, false).unwrap();
+            for i in 0..SLOTS {
+                assert_eq!(&reverse.output.slots[i][..64], &native_packet(i as u64));
+            }
+            forward.output.retire(3);
+            assert_eq!(forward.output.head, 3);
+            assert_eq!(forward.output.end, SLOTS);
+            assert_eq!(&forward.output.slots[3][..4], &400u32.to_le_bytes());
+        }
+
+        #[test]
+        fn malformed_batch_is_not_published() {
+            let profile = test_profile();
+            let mut batch = MappedBatch::new();
+            batch.input.slots[0][..64].copy_from_slice(&native_packet(0));
+            batch.input.lengths[0] = 64;
+            batch.input.lengths[1] = 1;
+            batch.input.end = 2;
+            assert!(batch.convert(&profile, true).is_err());
+            assert!(batch.output.empty());
+        }
 
         #[test]
         fn retirement_keeps_unsent_suffix() {
