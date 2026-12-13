@@ -1,0 +1,37 @@
+name: Primitive resource probe
+on:
+  pull_request:
+    paths:
+      - 'src/crypto/**'
+      - 'examples/primitive_probe.rs'
+      - 'tests/reference/primitive_probe.c'
+      - 'tools/primitive_probe.py'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/primitive-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Lalalalendia/amneziawg-mikrotik-c
+          ref: 299ed4f8fea83c85a96f3096c50a36eda74a0e95
+          path: reference
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: python3 tools/primitive_probe.py --reference reference --out primitive-evidence
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: primitive-resource-evidence
+          path: primitive-evidence/
+          if-no-files-found: warn
+          retention-days: 30

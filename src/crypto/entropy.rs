@@ -32,17 +32,41 @@ pub fn fill_system_random(output: &mut [u8]) -> Result<(), EntropyUnavailable> {
     fill_with(output, getrandom::getrandom)
 }
 
-/// Generate an owned seed whose array is cleared by Zeroizing on drop.
-/// Raw borrowed input and other memory copies remain outside this guarantee.
-pub fn system_seed() -> Result<Zeroizing<[u8; 32]>, EntropyUnavailable> {
-    let mut seed = Zeroizing::new([0; 32]);
-    fill_system_random(&mut seed[..])?;
+/// Owned seed with redacted diagnostics and an automatically cleared array.
+pub struct SystemSeed(Zeroizing<[u8; 32]>);
+
+impl fmt::Debug for SystemSeed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SystemSeed([redacted])")
+    }
+}
+
+impl SystemSeed {
+    /// Borrow bytes for the consuming primitive. Never log the returned slice.
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+/// Generate a seed without exposing its contents through Debug.
+/// Compiler-generated copies remain outside the cleanup guarantee.
+pub fn system_seed() -> Result<SystemSeed, EntropyUnavailable> {
+    let mut seed = SystemSeed(Zeroizing::new([0; 32]));
+    fill_system_random(&mut seed.0[..])?;
     Ok(seed)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{EntropyUnavailable, fill_with};
+    use super::{EntropyUnavailable, SystemSeed, fill_with};
+    use zeroize::Zeroizing;
+
+    #[test]
+    fn seed_debug_is_redacted() {
+        let seed = SystemSeed(Zeroizing::new([0x5a; 32]));
+        assert_eq!(format!("{seed:?}"), "SystemSeed([redacted])");
+        assert_eq!(seed.as_bytes(), &[0x5a; 32]);
+    }
 
     #[test]
     fn partial_source_failure_clears_entire_destination() {
