@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use zeroize::Zeroize;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BufferError {
     InvalidLayout,
@@ -129,6 +131,21 @@ impl<'a> PacketWindow<'a> {
             .ok_or(BufferError::InsufficientSpace)?;
         self.storage[self.end..end].copy_from_slice(suffix);
         self.end = end;
+        Ok(())
+    }
+
+    /// Clear all backing storage, including removed and inactive bytes, then
+    /// start a new empty window. Preserve the existing active-size budget.
+    ///
+    /// An invalid offset is rejected before clearing or changing the range.
+    /// This clears the borrowed storage, not external copies or OS buffers.
+    pub fn reset_for_reuse(&mut self, start: usize) -> Result<(), BufferError> {
+        if start > self.storage.len() {
+            return Err(BufferError::InvalidLayout);
+        }
+        self.storage.zeroize();
+        self.start = start;
+        self.end = start;
         Ok(())
     }
 
