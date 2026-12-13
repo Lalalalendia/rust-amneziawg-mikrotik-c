@@ -176,15 +176,7 @@ def offer(sock, destination, word, body, rate, start):
     return accepted, attempted, time.monotonic_ns() - actual_start, time.process_time_ns() - cpu_start
 
 
-def collect(proc, sender, receiver, destination, source, words, body, rate, rx_cpu):
-    idle_start = time.monotonic_ns()
-    idle_before, _ = usage(proc.pid)
-    time.sleep(1)
-    idle_after, _ = usage(proc.pid)
-    idle_elapsed = time.monotonic_ns() - idle_start
-    owner_drops_before = owner_udp_drops(proc.pid)
-    receiver_inode = os.fstat(receiver.fileno()).st_ino
-    receiver_drops_before = udp_drops("self", {receiver_inode})
+def transfer_python(proc, sender, receiver, destination, source, words, body, rate, rx_cpu):
     ctx = mp.get_context("fork")
     parent, child = ctx.Pipe()
     worker = ctx.Process(
@@ -210,22 +202,8 @@ def collect(proc, sender, receiver, destination, source, words, body, rate, rx_c
         worker.join(timeout=3)
         if worker.exitcode != 0 or proc.poll() is not None:
             raise RuntimeError("receiver or owner exited unexpectedly")
-        if any(b and not a for a, b in zip(sent, seen, strict=True)):
-            raise ValueError("received a sequence that sender did not accept")
-        accepted, received = sum(sent), sum(seen)
-        planned = rate * DURATION
-        lost = accepted - received
-        owner_drop = drop_delta(owner_drops_before, owner_udp_drops(proc.pid))
-        receiver_drop = drop_delta(receiver_drops_before, udp_drops("self", {receiver_inode}))
-        residual = lost - owner_drop - receiver_drop
-        if owner_drop < 0 or receiver_drop < 0 or residual < 0:
-            residual = -1
-        return (
-            planned, attempted, accepted, attempted - accepted, planned - attempted,
-            received, lost, tail, elapsed, after - before,
-            owner_elapsed, idle_after - idle_before, idle_elapsed, rss, cpu_ns, receiver_ns,
-            len(owner_drops_before), owner_drop, receiver_drop, residual,
-        )
+        return (sent, attempted, elapsed, cpu_ns, seen, tail, receiver_ns,
+                before, after, rss, owner_elapsed)
     finally:
         parent.close()
         if worker.is_alive():
@@ -233,7 +211,45 @@ def collect(proc, sender, receiver, destination, source, words, body, rate, rx_c
         worker.join(timeout=3)
 
 
-def measure(binary, backend, cpus, direction, size, rate, identity=False):
+def collect(proc, sender, receiver, destination, source, words, body, rate, rx_cpu, native=None):
+    idle_start = time.monotonic_ns()
+    idle_before, _ = usage(proc.pid)
+    time.sleep(1)
+    idle_after, _ = usage(proc.pid)
+    idle_elapsed = time.monotonic_ns() - idle_start
+    owner_drops_before = owner_udp_drops(proc.pid)
+    receiver_inode = os.fstat(receiver.fileno()).st_ino
+    receiver_drops_before = udp_drops("self", {receiver_inode})
+    if native is None:
+        result = transfer_python(proc, sender, receiver, destination, source, words, body, rate, rx_cpu)
+    else:
+        from native_udp_driver import run_native
+        result = run_native(native, sender, receiver, destination, source, words,
+                            len(body) + 16, rate, DURATION, min(os.sched_getaffinity(0)),
+                            rx_cpu, proc.pid, usage)
+    (sent, attempted, elapsed, cpu_ns, seen, tail, receiver_ns,
+     before, after, rss, owner_elapsed) = result
+    if proc.poll() is not None:
+        raise RuntimeError("owner exited during measurement")
+    if any(b and not a for a, b in zip(sent, seen, strict=True)):
+        raise ValueError("received a sequence that sender did not accept")
+    accepted, received = sum(sent), sum(seen)
+    planned = rate * DURATION
+    lost = accepted - received
+    owner_drop = drop_delta(owner_drops_before, owner_udp_drops(proc.pid))
+    receiver_drop = drop_delta(receiver_drops_before, udp_drops("self", {receiver_inode}))
+    residual = lost - owner_drop - receiver_drop
+    if owner_drop < 0 or receiver_drop < 0 or residual < 0:
+        residual = -1
+    return (
+        planned, attempted, accepted, attempted - accepted, planned - attempted,
+        received, lost, tail, elapsed, after - before,
+        owner_elapsed, idle_after - idle_before, idle_elapsed, rss, cpu_ns, receiver_ns,
+        len(owner_drops_before), owner_drop, receiver_drop, residual,
+    )
+
+
+def measure(binary, backend, cpus, direction, size, rate, identity=False, native=None):
     with closing(peer()) as client, closing(peer()) as server:
         with closing(peer()) as reservation:
             front = reservation.getsockname()
@@ -260,8 +276,8 @@ def measure(binary, backend, cpus, direction, size, rate, identity=False):
             wire_word = 4 if identity else 400
             exchange(client, server, front, remote, frame(4, 0, body), frame(wire_word, 0, body))
             if direction == "outbound":
-                return collect(proc, client, server, front, remote, (4, wire_word), body, rate, cpus[2])
-            return collect(proc, server, client, remote, front, (wire_word, 4), body, rate, cpus[2])
+                return collect(proc, client, server, front, remote, (4, wire_word), body, rate, cpus[2], native)
+            return collect(proc, server, client, remote, front, (wire_word, 4), body, rate, cpus[2], native)
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -280,6 +296,7 @@ def main():
     parser.add_argument("--relay", type=Path, help="add codec-free Rust relay; use identity profile")
     parser.add_argument("--wait", action="store_true", help="compare Rust readiness wait")
     parser.add_argument("--batch", type=Path, help="compare codec-free batch busy and wait")
+    parser.add_argument("--native-driver", type=Path, help="use native paced sender and batched receiver")
     args = parser.parse_args()
     cpus = sorted(os.sched_getaffinity(0))
     if len(cpus) < 3:
@@ -304,7 +321,7 @@ def main():
             for direction in ("outbound", "inbound"):
                 for rate in rates:
                     for backend, binary in owners[::1 if sample % 2 == 0 else -1]:
-                        result = measure(binary, backend, cpus, direction, size, rate, bool(args.relay or args.wait or args.batch))
+                        result = measure(binary, backend, cpus, direction, size, rate, bool(args.relay or args.wait or args.batch), args.native_driver)
                         writer.writerow([sample, backend, direction, size, rate, *result])
                         sys.stdout.flush()
 
