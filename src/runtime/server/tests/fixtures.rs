@@ -3,12 +3,12 @@ use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
-use super::ServerCore;
 use crate::config::general::Mode;
 use crate::config::input::ConfigInput;
 use crate::config::profile_set::{ProfileAdmission, ProfileSet};
 use crate::config::validation::JunkBudget;
 use crate::protocol::wire::WireProfile;
+use crate::runtime::server::ServerCore;
 
 pub(super) const TTL: Duration = Duration::from_secs(60);
 
