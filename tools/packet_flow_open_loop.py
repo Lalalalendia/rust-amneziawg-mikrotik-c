@@ -211,7 +211,7 @@ def transfer_python(proc, sender, receiver, destination, source, words, body, ra
         worker.join(timeout=3)
 
 
-def collect(proc, sender, receiver, destination, source, words, body, rate, rx_cpu, native=None):
+def collect(proc, sender, receiver, destination, source, words, body, rate, rx_cpu, native=None, source_gso=False):
     idle_start = time.monotonic_ns()
     idle_before, _ = usage(proc.pid)
     time.sleep(1)
@@ -221,12 +221,14 @@ def collect(proc, sender, receiver, destination, source, words, body, rate, rx_c
     receiver_inode = os.fstat(receiver.fileno()).st_ino
     receiver_drops_before = udp_drops("self", {receiver_inode})
     if native is None:
+        if source_gso:
+            raise ValueError("grouped source requires native probe")
         result = transfer_python(proc, sender, receiver, destination, source, words, body, rate, rx_cpu)
     else:
         from native_udp_driver import run_native
         result = run_native(native, sender, receiver, destination, source, words,
                             len(body) + 16, rate, DURATION, min(os.sched_getaffinity(0)),
-                            rx_cpu, proc.pid, usage)
+                            rx_cpu, proc.pid, usage, source_gso=source_gso)
     (sent, attempted, elapsed, cpu_ns, seen, tail, receiver_ns,
      before, after, rss, owner_elapsed) = result
     if proc.poll() is not None:
