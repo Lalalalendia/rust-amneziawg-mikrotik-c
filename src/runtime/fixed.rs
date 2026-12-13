@@ -1,5 +1,6 @@
 //! A fixed pair of pre-authorized endpoints. No discovery, roaming or routing.
 
+mod bank;
 pub mod driver;
 pub mod family;
 pub(super) mod probe;
@@ -64,7 +65,7 @@ struct Live {
     remote: RemoteEpoch,
     udp: UdpBridge,
     profile: WireProfile,
-    alternatives: Option<Box<profiles::ProfileBank>>,
+    alternatives: Option<Box<bank::ProfileBank>>,
     normal: bool,
     scratch: Zeroizing<[u8; 1501]>,
     udp_window: usize,
@@ -157,7 +158,7 @@ impl FixedAdapter {
         pair: FixedPair,
         profile: WireProfile,
         mode: Mode,
-        alternatives: Option<Box<profiles::ProfileBank>>,
+        alternatives: Option<Box<bank::ProfileBank>>,
     ) -> Result<Self, StartError> {
         if pair.limits.max_payload > 1500 {
             return Err(StartError::Transport(ErrorKind::InvalidInput));

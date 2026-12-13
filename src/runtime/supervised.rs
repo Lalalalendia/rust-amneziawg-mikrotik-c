@@ -187,7 +187,9 @@ impl Supervised {
         if sample.remote_replied {
             self.pending = None;
         }
-        let decision = self.pending.unwrap_or_else(|| self.watchdog.propose(sample));
+        let decision = self
+            .pending
+            .unwrap_or_else(|| self.watchdog.propose(sample));
         if !matches!(
             decision,
             Decision::Reconnect | Decision::RetryPort { .. } | Decision::SwitchProfile(_)
