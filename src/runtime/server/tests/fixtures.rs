@@ -90,4 +90,3 @@ pub(super) fn encode(codec: &WireProfile, native: &[u8]) -> Vec<u8> {
     let converted = codec.encode(native, &mut wire, 1500).unwrap();
     wire[..converted.length].to_vec()
 }
-
