@@ -34,7 +34,10 @@ fn wait_readable(fds: [std::os::fd::BorrowedFd<'_>; 2]) -> std::io::Result<()> {
             return Err(error);
         }
     }
-    if entries.iter().any(|entry| entry.revents & libc::POLLNVAL != 0) {
+    if entries
+        .iter()
+        .any(|entry| entry.revents & libc::POLLNVAL != 0)
+    {
         return Err(ErrorKind::InvalidInput.into());
     }
     Ok(())
@@ -47,9 +50,7 @@ fn drive_wait(adapter: &mut FixedAdapter, start: Instant) {
     while start.elapsed() < Duration::from_secs(20) {
         let progress = adapter.step().unwrap().io;
         if [progress.outbound, progress.inbound].iter().all(|side| {
-            side.pending == 0
-                && side.receive == Receive::Idle
-                && side.transmit == Transmit::Idle
+            side.pending == 0 && side.receive == Receive::Idle && side.transmit == Transmit::Idle
         }) {
             wait_readable(adapter.readiness_fds().unwrap()).unwrap();
         }
@@ -121,7 +122,9 @@ mod tests {
         let receiver = UdpSocket::bind(local(0)).unwrap();
         let other = UdpSocket::bind(local(0)).unwrap();
         receiver.set_nonblocking(true).unwrap();
-        other.send_to(b"probe", receiver.local_addr().unwrap()).unwrap();
+        other
+            .send_to(b"probe", receiver.local_addr().unwrap())
+            .unwrap();
         wait_readable([receiver.as_fd(), other.as_fd()]).unwrap();
         let mut bytes = [0; 5];
         assert_eq!(receiver.recv(&mut bytes).unwrap(), 5);
