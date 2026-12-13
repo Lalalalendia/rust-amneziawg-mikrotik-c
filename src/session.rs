@@ -166,11 +166,7 @@ impl Sessions {
             .ok_or(SessionError::Stale)
     }
 
-    pub(crate) fn resolve_transport(
-        &self,
-        stamp: TransportStamp,
-        now: Instant,
-    ) -> Option<Route> {
+    pub(crate) fn resolve_transport(&self, stamp: TransportStamp, now: Instant) -> Option<Route> {
         let entry = self.current_entry(stamp.ticket, now).ok()?;
         let server = entry.server?;
         if now < stamp.planned_at
