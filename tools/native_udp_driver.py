@@ -34,7 +34,7 @@ def read_result(process, planned, fields):
 
 
 def run_native(binary, sender, receiver, destination, source, words, size,
-               rate, duration, tx_cpu, rx_cpu, owner_pid, usage):
+               rate, duration, tx_cpu, rx_cpu, owner_pid, usage, source_gso=False):
     planned = rate * duration
     start = time.monotonic_ns() + 200_000_000
     end = start + duration * NS
@@ -42,7 +42,8 @@ def run_native(binary, sender, receiver, destination, source, words, size,
     try:
         children.append(spawn(binary, "receive", receiver, source, words[1],
                               size, planned, rate, start, rx_cpu))
-        children.append(spawn(binary, "send", sender, destination, words[0],
+        children.append(spawn(binary, "send-gso8" if source_gso else "send",
+                              sender, destination, words[0],
                               size, planned, rate, start, tx_cpu))
         time.sleep(max(0, (start - time.monotonic_ns()) / NS))
         owner_start = time.monotonic_ns()
