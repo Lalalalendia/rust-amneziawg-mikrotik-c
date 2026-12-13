@@ -69,10 +69,7 @@ impl FixedAdapter {
     /// Explicit opt-in; the old single-profile bind contract is unchanged.
     /// Pre-admit every codec before acquiring sockets. Junk and CPS preludes,
     /// reverse/server fallback and missing public inputs are not supported.
-    pub fn bind_fallback(
-        pair: FixedPair,
-        profiles: &ProfileSet<'_>,
-    ) -> Result<Self, StartError> {
+    pub fn bind_fallback(pair: FixedPair, profiles: &ProfileSet<'_>) -> Result<Self, StartError> {
         let primary = select(profiles, Mode::Normal)?;
         let bank = ProfileBank::prepare(profiles)?;
         Self::bind_selected(pair, primary, Mode::Normal, Some(Box::new(bank)))

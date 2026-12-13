@@ -1,8 +1,9 @@
 //! A fixed pair of pre-authorized endpoints. No discovery, roaming or routing.
 
+pub mod driver;
 pub mod family;
-pub mod profiles;
 pub(super) mod probe;
+pub mod profiles;
 
 use std::io::{self, ErrorKind};
 use std::net::SocketAddr;

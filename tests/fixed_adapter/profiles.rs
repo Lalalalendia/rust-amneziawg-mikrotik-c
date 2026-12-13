@@ -1,4 +1,4 @@
-use super::{Mode, pair, packet, peer, profiles, read, send, settings};
+use super::{Mode, packet, pair, peer, profiles, read, send, settings};
 use awg_proxy_rust::runtime::fixed::profiles::ProfileSwitchError;
 use awg_proxy_rust::runtime::fixed::{FixedAdapter, ReplaceError, StartError};
 use awg_proxy_rust::runtime::lifecycle::StopReason;
@@ -20,7 +20,10 @@ fn chain(stages: usize) -> BTreeMap<String, String> {
         .enumerate()
     {
         for i in 1..=4 {
-            values.insert(format!("{prefix}_H{i}"), ((stage + 2) * 100 + i).to_string());
+            values.insert(
+                format!("{prefix}_H{i}"),
+                ((stage + 2) * 100 + i).to_string(),
+            );
             values.insert(format!("{prefix}_S{i}"), "0".into());
         }
     }

@@ -25,6 +25,8 @@ fn peer() -> (UdpSocket, Endpoint) {
     (socket, Endpoint { bind, peer })
 }
 
+#[path = "fixed_adapter/driver.rs"]
+mod driver;
 #[path = "fixed_adapter/family.rs"]
 mod family;
 #[path = "fixed_adapter/profiles.rs"]

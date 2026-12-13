@@ -1,0 +1,9 @@
+# M05C7 — controlled continuous fixed-pair driver
+
+The existing FixedAdapter exposes a single nonblocking step. This package adds a caller-owned continuous driver for the already admitted fixed normal/reverse subset. It checks a bounded, single-slot stop channel and an absolute monotonic deadline before every poll. A repeated stop coalesces; dropping the controller stops the driver. The caller chooses the thread and the deadline. The driver creates no worker, learns no endpoint and accepts no new configuration.
+
+Each iteration polls both directions. Admission or useful transmit progress permits another poll immediately; idle, deferred or error-only polls wait for at most 1 ms (or remaining time to deadline). The stop channel wakes the wait. This is a conservative portable lifecycle baseline, not a readiness-driven backend, real-time scheduling guarantee or performance optimization. The stop check and counters add hot-path overhead; idle-only pacing can delay packets. Stop cancels queued data, closes both sockets and returns the confirmed accounting balance and saturated aggregate packet/poll counts. No raw packet content or endpoint is logged.
+
+Two unit controls exercise the bounded stop signal and polling classification. Five integration tests cover pre-poll cancellation, deadline, controller loss, refusal to restart a stopped adapter, idle termination and continuous normal/reverse transfer through actual loopback sockets without manual adapter polls. The existing target smoke suite includes these tests via fixed_adapter.
+
+This is not a production service. No OS signal handler, startup admission from environment, automatic DNS/recovery driver, profile switching, server mode, independent AWG interoperability or physical-router test is added. The existing CLI remains fail-closed. The packet-flow readiness experiments are kept separate.
