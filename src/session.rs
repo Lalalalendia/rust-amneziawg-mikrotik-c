@@ -1,0 +1,322 @@
+//! Bounded, single-owner peer routing. Inputs must come from an authorized
+//! control path. An index or a packet counter alone never identifies a peer.
+
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+const CAPACITY: usize = 4096;
+const PROBES: usize = 4;
+const MAX_LEAP: u64 = 1 << 24;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SessionError {
+    Invalid,
+    Capacity,
+    Ownership,
+    Stale,
+    Counter,
+    GenerationExhausted,
+}
+
+/// Local ticket for a single table. Validate again immediately before use.
+/// A ticket must never cross service or table lifetimes.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct Ticket {
+    owner: usize,
+    slot: usize,
+    generation: u64,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct Route {
+    pub peer: u8,
+    pub profile: u8,
+    pub address: SocketAddr,
+}
+
+#[derive(Clone, Copy)]
+struct Entry {
+    client: u32,
+    server: Option<u32>,
+    last_counter: Option<u64>,
+    generation: u64,
+    route: Route,
+    touched: Instant,
+}
+
+/// Fixed capacity and bounded lookup. No allocation on admission, rekey or move.
+pub struct Sessions {
+    owner: usize,
+    slots: Vec<Option<Entry>>,
+    reverse: Vec<Option<usize>>,
+    ttl: Duration,
+    generation: u64,
+}
+
+fn index(key: u32) -> usize {
+    let [a, b, _, _] = key.to_le_bytes();
+    usize::from(u16::from_le_bytes([a, b])) & (CAPACITY - 1)
+}
+
+fn valid(address: SocketAddr) -> bool {
+    address.port() != 0 && !address.ip().is_unspecified() && !address.ip().is_multicast()
+}
+
+fn storage<T: Copy>() -> Result<Vec<Option<T>>, SessionError> {
+    let mut entries = Vec::new();
+    entries
+        .try_reserve_exact(CAPACITY)
+        .map_err(|_| SessionError::Capacity)?;
+    entries.resize(CAPACITY, None);
+    Ok(entries)
+}
+
+// One checked allocation per table, independent of packet processing.
+// Use compare_exchange for both Rust 1.85 and the current stable compiler.
+fn next_owner() -> Result<usize, SessionError> {
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    let mut current = NEXT.load(Ordering::Relaxed);
+    loop {
+        let next = current
+            .checked_add(1)
+            .ok_or(SessionError::GenerationExhausted)?;
+        match NEXT.compare_exchange(current, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(id) => return Ok(id),
+            Err(observed) => current = observed,
+        }
+    }
+}
+
+impl Sessions {
+    pub fn new(ttl: Duration) -> Result<Self, SessionError> {
+        if ttl.is_zero() {
+            return Err(SessionError::Invalid);
+        }
+        let owner = next_owner()?;
+        Ok(Self {
+            owner,
+            slots: storage()?,
+            reverse: storage()?,
+            ttl,
+            generation: 0,
+        })
+    }
+
+    fn generation(&mut self) -> Result<u64, SessionError> {
+        self.generation = self
+            .generation
+            .checked_add(1)
+            .ok_or(SessionError::GenerationExhausted)?;
+        Ok(self.generation)
+    }
+
+    fn active(&self, slot: usize, now: Instant) -> Option<Entry> {
+        self.slots[slot].filter(|e| now.saturating_duration_since(e.touched) < self.ttl)
+    }
+
+    fn probe(&self, client: u32, now: Instant) -> Result<usize, SessionError> {
+        let mut free = None;
+        for offset in 0..PROBES {
+            let slot = (index(client) + offset) & (CAPACITY - 1);
+            match self.active(slot, now) {
+                Some(e) if e.client == client => return Ok(slot),
+                None if free.is_none() => free = Some(slot),
+                _ => {}
+            }
+        }
+        free.ok_or(SessionError::Capacity)
+    }
+
+    fn remove(&mut self, slot: usize) {
+        let Some(old) = self.slots[slot].take() else {
+            return;
+        };
+        if let Some(server) = old.server {
+            let target = &mut self.reverse[index(server)];
+            if *target == Some(slot) {
+                *target = None;
+            }
+        }
+    }
+
+    /// Register a confirmed handshake. A live index cannot change owners.
+    /// A peer moving to a new address retires only that peer's older bindings.
+    pub fn admit(
+        &mut self,
+        client: u32,
+        route: Route,
+        now: Instant,
+    ) -> Result<Ticket, SessionError> {
+        if route.profile >= 4 || !valid(route.address) {
+            return Err(SessionError::Invalid);
+        }
+        let slot = self.probe(client, now)?;
+        let old = self.active(slot, now);
+        if old.is_some_and(|entry| entry.route.peer != route.peer) {
+            return Err(SessionError::Ownership);
+        }
+        if self
+            .slots
+            .iter()
+            .flatten()
+            .any(|e| e.route.peer == route.peer && e.touched > now)
+        {
+            return Err(SessionError::Stale);
+        }
+        let generation = self.generation()?;
+        for i in 0..CAPACITY {
+            if self.slots[i]
+                .is_some_and(|e| e.route.peer == route.peer && e.route.address != route.address)
+            {
+                self.remove(i);
+            }
+        }
+        if old.is_none() {
+            self.remove(slot);
+        }
+        self.slots[slot] = Some(Entry {
+            client,
+            route,
+            generation,
+            touched: now,
+            server: self.slots[slot].and_then(|e| e.server),
+            last_counter: self.slots[slot].and_then(|e| e.last_counter),
+        });
+        Ok(Ticket {
+            owner: self.owner,
+            slot,
+            generation,
+        })
+    }
+
+    pub fn lookup(&self, client: u32, now: Instant) -> Option<Ticket> {
+        let slot = self.probe(client, now).ok()?;
+        let entry = self.active(slot, now)?;
+        Some(Ticket {
+            owner: self.owner,
+            slot,
+            generation: entry.generation,
+        })
+    }
+
+    pub fn resolve(&self, ticket: Ticket, now: Instant) -> Option<Route> {
+        self.active(ticket.slot, now)
+            .filter(|e| self.owner == ticket.owner && e.generation == ticket.generation)
+            .map(|e| e.route)
+    }
+
+    pub fn by_peer(&self, peer: u8, now: Instant) -> Option<Ticket> {
+        (0..CAPACITY)
+            .filter_map(|slot| self.active(slot, now).map(|entry| (slot, entry)))
+            .filter(|(_, e)| e.route.peer == peer)
+            .max_by_key(|(_, e)| e.generation)
+            .map(|(slot, e)| Ticket {
+                owner: self.owner,
+                slot,
+                generation: e.generation,
+            })
+    }
+
+    pub fn bind_server(
+        &mut self,
+        ticket: Ticket,
+        server: u32,
+        now: Instant,
+    ) -> Result<(), SessionError> {
+        if server == 0 {
+            return Err(SessionError::Invalid);
+        }
+        let mut current = self
+            .active(ticket.slot, now)
+            .filter(|e| {
+                self.owner == ticket.owner && e.generation == ticket.generation && e.touched <= now
+            })
+            .ok_or(SessionError::Stale)?;
+        let target = index(server);
+        if self.reverse[target]
+            .is_some_and(|slot| slot != ticket.slot && self.active(slot, now).is_some())
+        {
+            return Err(SessionError::Capacity);
+        }
+        if current.server != Some(server) {
+            self.remove(ticket.slot);
+            current.server = Some(server);
+            current.last_counter = None;
+            self.slots[ticket.slot] = Some(current);
+        }
+        self.reverse[target] = Some(ticket.slot);
+        Ok(())
+    }
+
+    /// Follow an independently confirmed migration. The counter prevents
+    /// duplicates, excessive jumps and wraparound. It is not authentication.
+    pub fn observe(
+        &mut self,
+        peer: u8,
+        server: u32,
+        from: SocketAddr,
+        counter: u64,
+        now: Instant,
+    ) -> Result<bool, SessionError> {
+        if !valid(from) || server == 0 {
+            return Err(SessionError::Invalid);
+        }
+        let slot = self.reverse[index(server)].ok_or(SessionError::Stale)?;
+        let mut entry = self
+            .active(slot, now)
+            .filter(|e| e.server == Some(server) && e.touched <= now)
+            .ok_or(SessionError::Stale)?;
+        if entry.route.peer != peer {
+            return Err(SessionError::Ownership);
+        }
+        if let Some(last) = entry.last_counter {
+            if counter <= last || counter - last > MAX_LEAP + 1 {
+                return Err(SessionError::Counter);
+            }
+        }
+        let moved = entry.route.address != from;
+        if moved {
+            self.migrate(slot, &mut entry, from, now)?;
+        }
+        entry.last_counter = Some(counter);
+        entry.touched = now;
+        self.slots[slot] = Some(entry);
+        Ok(moved)
+    }
+
+    fn migrate(
+        &mut self,
+        slot: usize,
+        entry: &mut Entry,
+        from: SocketAddr,
+        now: Instant,
+    ) -> Result<(), SessionError> {
+        let peer = entry.route.peer;
+        let newest = self.by_peer(peer, now).ok_or(SessionError::Stale)?;
+        if newest.generation != entry.generation {
+            return Err(SessionError::Stale);
+        }
+        entry.generation = self.generation()?;
+        entry.route.address = from;
+        // A previous rekey cannot authorize a subsequent move back.
+        for i in 0..CAPACITY {
+            if i != slot && self.slots[i].is_some_and(|e| e.route.peer == peer) {
+                self.remove(i);
+            }
+        }
+        Ok(())
+    }
+
+    /// Lookup always enforces the deadline, even between sweeps.
+    pub fn expire(&mut self, now: Instant) -> usize {
+        let mut removed = 0;
+        for slot in 0..CAPACITY {
+            if self.slots[slot].is_some() && self.active(slot, now).is_none() {
+                self.remove(slot);
+                removed += 1;
+            }
+        }
+        removed
+    }
+}
