@@ -12,7 +12,7 @@ use super::general::Mode;
 use super::input::ConfigInput;
 
 pub const MAX_SERVER_PEERS: usize = 256;
-const MAX_PEER_LIST_BYTES: usize = 65_536;
+pub(super) const MAX_PEER_LIST_BYTES: usize = 65_536;
 
 #[derive(Eq, PartialEq)]
 pub struct Key32([u8; 32]);
