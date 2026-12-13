@@ -5,6 +5,7 @@ on:
       - 'examples/concurrency_probe.rs'
       - 'tests/reference/concurrency_fd_probe.c'
       - 'docs/concurrency-01.md'
+      - 'docs/concurrency-02.md'
       - '.github/workflows/concurrency-probe.yml'
   workflow_dispatch:
 permissions:
@@ -54,6 +55,21 @@ jobs:
                   row=$(timeout 30 /usr/bin/time -f "candidate=$candidate batch=$batch bytes=$bytes sample=$sample user_s=%U sys_s=%S max_rss_kb=%M" \
                     -a -o concurrency-evidence/resources.txt target/release/examples/concurrency_probe "$candidate" "$batch" "$bytes")
                   printf '%s,%s\n' "$sample" "$row" | tee -a concurrency-evidence/samples.csv
+                done
+              done
+            done
+          done
+      - name: Concurrent endpoint publication samples
+        run: |
+          echo 'sample,candidate,batch_size,payload_bytes,replacements,datagrams,old_selected,new_selected,delivery_p50_ns,delivery_p99_ns,publish_p50_ns,publish_p99_ns' > concurrency-evidence/churn.csv
+          candidates=(lock arc)
+          for batch in 1 32; do
+            for bytes in 128 1200; do
+              for sample in 0 1 2 3 4; do
+                for offset in 0 1; do
+                  candidate="${candidates[$(((sample + offset) % 2))]}"
+                  row=$(timeout 30 target/release/examples/concurrency_probe churn "$candidate" "$batch" "$bytes")
+                  printf '%s,%s\n' "$sample" "$row" | tee -a concurrency-evidence/churn.csv
                 done
               done
             done

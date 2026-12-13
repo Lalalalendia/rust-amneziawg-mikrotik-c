@@ -1,5 +1,5 @@
 //! Offline loopback comparison; not a VPN backend or production implementation.
-use std::net::UdpSocket;
+use std::net::{SocketAddr, UdpSocket};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, RwLock};
 use std::thread::{self, JoinHandle};
@@ -13,13 +13,23 @@ struct Endpoint {
     generation: u64,
 }
 
-fn endpoint(generation: u64) -> (Endpoint, UdpSocket) {
+fn listener() -> UdpSocket {
     let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
     receiver.set_read_timeout(Some(TIMEOUT)).unwrap();
+    receiver
+}
+
+fn connect_endpoint(generation: u64, address: SocketAddr) -> Endpoint {
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-    socket.connect(receiver.local_addr().unwrap()).unwrap();
+    socket.connect(address).unwrap();
     socket.set_nonblocking(true).unwrap();
-    (Endpoint { socket, generation }, receiver)
+    Endpoint { socket, generation }
+}
+
+fn endpoint(generation: u64) -> (Endpoint, UdpSocket) {
+    let receiver = listener();
+    let sender = connect_endpoint(generation, receiver.local_addr().unwrap());
+    (sender, receiver)
 }
 
 #[derive(Clone, Copy)]
@@ -101,17 +111,47 @@ impl Owner {
     }
 }
 
-enum Model {
+enum SharedModel {
     Locked(RwLock<Endpoint>),
-    Shared(RwLock<Arc<Endpoint>>),
+    Snapshot(RwLock<Arc<Endpoint>>),
+}
+
+impl SharedModel {
+    fn new(name: &str, endpoint: Endpoint) -> Self {
+        match name {
+            "lock" => Self::Locked(RwLock::new(endpoint)),
+            "arc" => Self::Snapshot(RwLock::new(Arc::new(endpoint))),
+            _ => panic!("unknown shared candidate"),
+        }
+    }
+
+    fn send(&self, batch: Batch) -> u64 {
+        match self {
+            Self::Locked(current) => batch.send(&current.read().unwrap()),
+            Self::Snapshot(current) => {
+                let snapshot = Arc::clone(&current.read().unwrap());
+                batch.send(&snapshot)
+            }
+        }
+    }
+
+    fn replace(&self, next: Endpoint) {
+        match self {
+            Self::Locked(current) => *current.write().unwrap() = next,
+            Self::Snapshot(current) => *current.write().unwrap() = Arc::new(next),
+        }
+    }
+}
+
+enum Model {
+    Shared(SharedModel),
     Owned(Owner),
 }
 
 impl Model {
     fn new(name: &str, endpoint: Endpoint) -> Self {
         match name {
-            "lock" => Self::Locked(RwLock::new(endpoint)),
-            "arc" => Self::Shared(RwLock::new(Arc::new(endpoint))),
+            "lock" | "arc" => Self::Shared(SharedModel::new(name, endpoint)),
             "owner" => Self::Owned(Owner::new(endpoint)),
             _ => panic!("unknown candidate"),
         }
@@ -119,21 +159,16 @@ impl Model {
 
     fn send(&self, batch: Batch) -> u64 {
         match self {
-            Self::Locked(current) => batch.send(&current.read().unwrap()),
-            Self::Shared(current) => {
-                let snapshot = Arc::clone(&current.read().unwrap());
-                batch.send(&snapshot)
-            }
+            Self::Shared(current) => current.send(batch),
             Self::Owned(owner) => owner.request(Command::Batch(batch)),
         }
     }
 
     fn replace(&self, next: Endpoint) {
-        let generation = next.generation;
         match self {
-            Self::Locked(current) => *current.write().unwrap() = next,
-            Self::Shared(current) => *current.write().unwrap() = Arc::new(next),
+            Self::Shared(current) => current.replace(next),
             Self::Owned(owner) => {
+                let generation = next.generation;
                 assert_eq!(owner.request(Command::Replace(next)), generation);
             }
         }
@@ -199,8 +234,96 @@ fn measure(name: &str, count: usize, bytes: usize) {
     model.finish();
 }
 
+fn expect_empty(receiver: &UdpSocket) {
+    let mut buffer = [0; LIMIT + 1];
+    receiver.set_nonblocking(true).unwrap();
+    let error = receiver.recv(&mut buffer).unwrap_err();
+    receiver.set_nonblocking(false).unwrap();
+    assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+}
+
+struct ChurnSamples {
+    delivery: Vec<u128>,
+    publication: Vec<u128>,
+    old: usize,
+}
+
+fn churn(name: &str, count: usize, bytes: usize, rounds: usize) -> ChurnSamples {
+    assert!((1..=512).contains(&rounds));
+    let receivers = [listener(), listener()];
+    let addresses = [
+        receivers[0].local_addr().unwrap(),
+        receivers[1].local_addr().unwrap(),
+    ];
+    let model = SharedModel::new(name, connect_endpoint(0, addresses[0]));
+    let mut result = ChurnSamples {
+        delivery: Vec::with_capacity(rounds),
+        publication: Vec::with_capacity(rounds),
+        old: 0,
+    };
+    thread::scope(|scope| {
+        let (ready_tx, ready_rx) = sync_channel(1);
+        let (go_tx, go_rx) = sync_channel(1);
+        let (done_tx, done_rx) = sync_channel(1);
+        let controller_model = &model;
+        let controller = scope.spawn(move || {
+            for generation in 1..=rounds as u64 {
+                // Socket creation is outside the publication timer.
+                let next = connect_endpoint(generation, addresses[(generation % 2) as usize]);
+                ready_tx.send(()).unwrap();
+                go_rx.recv_timeout(TIMEOUT).unwrap();
+                let start = Instant::now();
+                controller_model.replace(next);
+                done_tx.send(start.elapsed().as_nanos()).unwrap();
+            }
+        });
+        for i in 0..rounds {
+            let b = batch((i * count) as u64, count, bytes);
+            ready_rx.recv_timeout(TIMEOUT).unwrap();
+            go_tx.send(()).unwrap();
+            let start = Instant::now();
+            let generation = model.send(b);
+            assert!(generation == i as u64 || generation == i as u64 + 1);
+            b.verify(&receivers[(generation % 2) as usize]);
+            result.delivery.push(start.elapsed().as_nanos());
+            result.old += usize::from(generation == i as u64);
+            result.publication.push(done_rx.recv_timeout(TIMEOUT).unwrap());
+        }
+        controller.join().unwrap();
+    });
+    for receiver in &receivers {
+        expect_empty(receiver);
+    }
+    result
+}
+
+fn percentile(samples: &mut [u128], percent: usize) -> u128 {
+    samples.sort_unstable();
+    samples[(samples.len() * percent).div_ceil(100) - 1]
+}
+
+fn measure_churn(name: &str, count: usize, bytes: usize) {
+    const ROUNDS: usize = 512;
+    let mut samples = churn(name, count, bytes, ROUNDS);
+    let send_p50 = percentile(&mut samples.delivery, 50);
+    let send_p99 = percentile(&mut samples.delivery, 99);
+    let publish_p50 = percentile(&mut samples.publication, 50);
+    let publish_p99 = percentile(&mut samples.publication, 99);
+    println!(
+        "{name},{count},{bytes},{ROUNDS},{},{},{},{send_p50},{send_p99},{publish_p50},{publish_p99}",
+        ROUNDS * count,
+        samples.old,
+        ROUNDS - samples.old
+    );
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "churn") {
+        assert_eq!(args.len(), 4, "churn candidate batch_size payload_bytes");
+        measure_churn(&args[1], args[2].parse().unwrap(), args[3].parse().unwrap());
+        return;
+    }
     assert_eq!(args.len(), 3, "candidate batch_size payload_bytes");
     let count = args[1].parse().unwrap();
     let bytes = args[2].parse().unwrap();
@@ -273,6 +396,33 @@ mod tests {
         let latest = Arc::clone(&current.read().unwrap());
         assert_eq!(b.send(&latest), 3);
         b.verify(&third_rx);
+    }
+
+    #[test]
+    fn arc_keeps_one_destination_across_mid_batch_replacement() {
+        let (old, old_rx) = endpoint(1);
+        let current = RwLock::new(Arc::new(old));
+        let snapshot = Arc::clone(&current.read().unwrap());
+        assert_eq!(batch(0, 1, 128).send(&snapshot), 1);
+        let (next, new_rx) = endpoint(2);
+        *current.write().unwrap() = Arc::new(next);
+        assert_eq!(batch(1, 2, 128).send(&snapshot), 1);
+        batch(0, 3, 128).verify(&old_rx);
+        expect_empty(&old_rx);
+        expect_empty(&new_rx);
+        let latest = Arc::clone(&current.read().unwrap());
+        assert_eq!(batch(3, 1, 128).send(&latest), 2);
+        batch(3, 1, 128).verify(&new_rx);
+        expect_empty(&new_rx);
+    }
+
+    #[test]
+    fn concurrent_endpoint_churn_preserves_delivery() {
+        for name in ["lock", "arc"] {
+            let samples = churn(name, 3, 128, 64);
+            assert_eq!(samples.delivery.len(), 64);
+            assert_eq!(samples.publication.len(), 64);
+        }
     }
 
     #[test]
