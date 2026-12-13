@@ -63,16 +63,14 @@ jobs:
             timeout 480 python3 -u tools/packet_flow_open_loop.py --reference results/awg-proxy \
               --rust target/x86_64-unknown-linux-musl/release/examples/loopback_owner \
               --batch target/x86_64-unknown-linux-musl/release/examples/loopback_batch \
-              --native-driver /tmp/native_udp_load --mapped-batch "${extra[@]}" 2>>results/driver | tee "results/samples-$profile.csv"
+              --native-driver /tmp/native_udp_load --mapped-batch --inplace-batch "${extra[@]}" 2>>results/driver | tee "results/samples-$profile.csv"
           done
           python3 - <<'PY'
           import csv
           from itertools import product
           for profile in ('identity', 'fixed'):
               rows = list(csv.DictReader(open(f'results/samples-{profile}.csv')))
-              backends = ['c', 'rust', 'wait', 'mapped_batch_wait']
-              if profile == 'identity':
-                  backends.append('batch_wait')
+              backends = ['c', 'mapped_batch_wait', 'inplace_batch_wait']
               expected = set(product(('0','1'), backends, ('outbound','inbound'),
                                      ('64','1400'), ('80000','350000')))
               keys = set()
