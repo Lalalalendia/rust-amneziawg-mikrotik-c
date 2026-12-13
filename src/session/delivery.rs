@@ -29,6 +29,13 @@ impl Delivery<'_> {
     pub fn native(&self) -> &[u8] {
         self.native.as_bytes()
     }
+
+    pub(super) fn initiation_snapshot(&self) -> Option<(u32, Ticket, u64)> {
+        let NativeHeader::Initiation { sender } = self.native.header() else {
+            return None;
+        };
+        Some((sender, self.ticket, self.binding_revision))
+    }
 }
 
 impl Sessions {

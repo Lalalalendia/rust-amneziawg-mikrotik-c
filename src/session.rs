@@ -6,10 +6,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 pub mod delivery;
+mod handshake;
 pub mod ingress;
 
 const CAPACITY: usize = 4096;
 const PROBES: usize = 4;
+const PENDING_CAPACITY: usize = 256;
 const MAX_LEAP: u64 = 1 << 24;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,11 +51,30 @@ struct Entry {
     touched: Instant,
 }
 
+/// A trusted observation must retain this token rather than reacquire it
+/// from the visible receiver index of a delayed packet.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct PendingToken {
+    owner: usize,
+    peer: u8,
+    generation: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Pending {
+    token: PendingToken,
+    ticket: Ticket,
+    revision: u64,
+    server: u32,
+    sent_at: Instant,
+}
+
 /// Fixed capacity and bounded lookup. No allocation on admission, rekey or move.
 pub struct Sessions {
     owner: usize,
     slots: Vec<Option<Entry>>,
     reverse: Vec<Option<usize>>,
+    pending: Vec<Option<Pending>>,
     ttl: Duration,
     generation: u64,
 }
@@ -67,12 +88,12 @@ fn valid(address: SocketAddr) -> bool {
     address.port() != 0 && !address.ip().is_unspecified() && !address.ip().is_multicast()
 }
 
-fn storage<T: Copy>() -> Result<Vec<Option<T>>, SessionError> {
+fn storage<T: Copy>(capacity: usize) -> Result<Vec<Option<T>>, SessionError> {
     let mut entries = Vec::new();
     entries
-        .try_reserve_exact(CAPACITY)
+        .try_reserve_exact(capacity)
         .map_err(|_| SessionError::Capacity)?;
-    entries.resize(CAPACITY, None);
+    entries.resize(capacity, None);
     Ok(entries)
 }
 
@@ -100,8 +121,9 @@ impl Sessions {
         let owner = next_owner()?;
         Ok(Self {
             owner,
-            slots: storage()?,
-            reverse: storage()?,
+            slots: storage(CAPACITY)?,
+            reverse: storage(CAPACITY)?,
+            pending: storage(PENDING_CAPACITY)?,
             ttl,
             generation: 0,
         })
@@ -337,6 +359,7 @@ impl Sessions {
                 removed += 1;
             }
         }
+        self.expire_pending(now);
         removed
     }
 }
