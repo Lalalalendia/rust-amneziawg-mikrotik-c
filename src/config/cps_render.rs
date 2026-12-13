@@ -114,7 +114,9 @@ pub fn render_into<E>(
     mut fill: impl FnMut(&mut [u8]) -> Result<(), E>,
 ) -> Result<usize, RenderError> {
     let length = template.shape().output_bytes;
-    let destination = output.get_mut(..length).ok_or(RenderError::BufferTooSmall)?;
+    let destination = output
+        .get_mut(..length)
+        .ok_or(RenderError::BufferTooSmall)?;
     if let Err(error) = write_segments(template, context, destination, &mut fill) {
         destination.fill(0);
         return Err(error);

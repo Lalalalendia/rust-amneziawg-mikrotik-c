@@ -36,7 +36,9 @@ fn static_and_integer_fields_have_exact_byte_order() {
     assert_eq!(length, 13);
     assert_eq!(
         &output[..length],
-        &[0xaa, 0xbb, 0x12, 0x34, 0x56, 0x78, 0x40, 0x30, 0x20, 0x10, 0, 0, 0]
+        &[
+            0xaa, 0xbb, 0x12, 0x34, 0x56, 0x78, 0x40, 0x30, 0x20, 0x10, 0, 0, 0
+        ]
     );
     assert_eq!(&output[length..], &[0xff; 3]);
     assert!(!format!("{compiled:?}").contains("aAbB"));
