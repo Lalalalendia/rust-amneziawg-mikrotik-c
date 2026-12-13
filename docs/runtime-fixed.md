@@ -33,3 +33,24 @@ retry in the pinned C proxy. Synthetic watchdog ticks, an explicit port set,
 literal resolution and 32 live changes exercise the handoff in tests.
 Blocked sends are injected in the queue tests. No autonomous service,
 profile switch, reachability proof or authorization from received traffic.
+
+## M08 supervised handoff
+
+Supervised owns a FixedAdapter and a single-profile watchdog for the
+lifetime of the sockets. The controlling loop calls step for forwarding,
+captures a ticket before observing an interval and supplies one Activity
+sample with monotonic time. The owner checks the ticket before counting
+the sample. Duplicate, backward and sub-five-second samples cannot force
+another attempt. A long pause consumes just the reported interval.
+
+A retry or reconnect asks the caller for one already resolved, approved
+endpoint. Selection must be nonblocking. If none is available or a bind
+fails, the old pair remains live and the request is retained. The next
+full observation permits one retry or cancels it on a reply. Stopping
+cancels the request. The caller must enforce trust and identify which
+observations represent a reply. No visible header grants peer identity.
+
+Tests combine synthetic intervals with live UDP delivery, failed bind,
+reply cancellation, recovery, stale and late events, and terminal shutdown.
+This does not create a service thread or autonomously discover a host. The
+full DNS scheduler, multi-profile fallback and device acceptance remain open.

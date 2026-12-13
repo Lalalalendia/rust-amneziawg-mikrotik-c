@@ -3,3 +3,4 @@
 pub mod component;
 pub mod fixed;
 pub mod lifecycle;
+pub mod supervised;
