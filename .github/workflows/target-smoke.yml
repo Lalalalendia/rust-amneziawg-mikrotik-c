@@ -1,0 +1,46 @@
+name: Linux target smoke
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/target-smoke.yml'
+      - 'tools/target_smoke.sh'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  target:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            cpu: native
+          - target: aarch64-unknown-linux-musl
+            cpu: cortex-a53
+          - target: armv7-unknown-linux-musleabihf
+            cpu: cortex-a7
+          - target: armv5te-unknown-linux-musleabi
+            cpu: arm926
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --target "${{ matrix.target }}"
+      - name: Install user-mode emulators
+        if: matrix.cpu != 'native'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-user
+      - name: Verify static executable, startup and library tests
+        run: bash tools/target_smoke.sh "${{ matrix.target }}" "${{ matrix.cpu }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: target-report-${{ matrix.target }}
+          path: target-evidence/
+          retention-days: 30
+          if-no-files-found: warn
