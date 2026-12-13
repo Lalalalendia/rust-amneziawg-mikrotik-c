@@ -22,6 +22,7 @@ RATES = (80_000, 350_000)
 def params_for(name, front, remote):
     params = profile(front, remote)
     params.pop("AWG_NO_GRO")
+    params["AWG_JMIN"] = "2"
     for i in range(1, 5):
         low = 100 * i
         params[f"AWG_S{i}"] = "16"
