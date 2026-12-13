@@ -68,7 +68,10 @@ impl ControlPolicy for Policy {
     ) -> Option<ResolvedHandoff> {
         assert_eq!(decision, Decision::SwitchProfile(1));
         assert_eq!(answer.v4, Some(self.route.preferred.peer));
-        assert_eq!(answer.v6, self.route.alternate.map(|endpoint| endpoint.peer));
+        assert_eq!(
+            answer.v6,
+            self.route.alternate.map(|endpoint| endpoint.peer)
+        );
         assert!(!answer.current_present);
         self.selections.set(self.selections.get() + 1);
         Some(ResolvedHandoff::Verified(self.route))

@@ -131,12 +131,7 @@ impl Lab {
         Self::build(old, v4, v6, Some(backup_port))
     }
 
-    fn build(
-        old: UdpSocket,
-        v4: UdpSocket,
-        v6: UdpSocket,
-        fallback_port: Option<u16>,
-    ) -> Self {
+    fn build(old: UdpSocket, v4: UdpSocket, v6: UdpSocket, fallback_port: Option<u16>) -> Self {
         let client = UdpSocket::bind("127.0.0.1:0").unwrap();
         for socket in [&client, &old, &v4, &v6] {
             socket.set_read_timeout(Some(TIMEOUT)).unwrap();
