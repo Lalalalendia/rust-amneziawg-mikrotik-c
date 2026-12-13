@@ -263,11 +263,9 @@ fn expiry_and_discard_clear_metadata_and_payload_without_reallocation() {
     let entries = q.entries.as_ptr();
     for _ in 0..64 {
         q.poll_tagged(now, tagged(b"old", tag), blocked);
-        let expired = q.poll_tagged(
-            now + Duration::from_secs(1),
-            tagged(b"new", tag),
-            |_, _| panic!("expired route must not reach send"),
-        );
+        let expired = q.poll_tagged(now + Duration::from_secs(1), tagged(b"new", tag), |_, _| {
+            panic!("expired route must not reach send")
+        });
         assert_eq!(expired.transmit, Transmit::Expired(3));
         assert_eq!(expired.pending, 1);
         assert_eq!(q.discard(), 1);
