@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use super::super::driver::{ControlPolicy, Turn};
 use super::super::ports::PortPolicy;
 use super::super::{Activity, Candidates, Decision, RemoteEpoch, RouteChoice, SocketAddr};
-use super::lab::{Lab, endpoint, packet, read};
+use super::lab::{Lab, packet, read};
 use crate::config::endpoint::{PortRange, RemoteEndpoint};
 use crate::transport::Endpoint;
 
