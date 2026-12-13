@@ -1,6 +1,7 @@
 //! Pure, incremental configuration parser. Not a complete runtime configuration.
 
 pub mod compatibility;
+pub mod cps;
 pub mod diagnostics;
 pub mod endpoint;
 pub mod error;

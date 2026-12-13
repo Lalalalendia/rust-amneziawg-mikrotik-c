@@ -117,6 +117,15 @@ impl<'a> FallbackProfile<'a> {
 }
 
 impl<'a> FallbackChain<'a> {
+    pub(super) fn validate_templates(&self) -> Result<(), ConfigError> {
+        for (fields, profile) in FIELDS.into_iter().zip(&self.stages) {
+            if let Some(profile) = profile {
+                profile.templates.validate_fields(fields.templates)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn parse(input: &ConfigInput<'a>) -> Result<Self, ConfigError> {
         let mut stages = [None, None, None];
         let mut first_gap = None;

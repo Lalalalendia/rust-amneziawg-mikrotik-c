@@ -216,11 +216,11 @@ fn runtime_defaults_and_conflicts_are_explicit() {
 fn aggregate_debug_redacts_configuration_values() {
     let mut values = values();
     put(&mut values, "AWG_STATE_FILE", "state-marker");
-    put(&mut values, "AWG_I1", "template-marker");
+    put(&mut values, "AWG_I1", "<b 0xa1b2c3d4>");
     put(&mut values, "AWG_REKEY_AFTER", "compatibility-marker");
     let config = StartupConfig::parse(&ConfigInput::new(&values), admission(None)).unwrap();
     let debug = format!("{config:?} {:?}", config.profiles());
-    for marker in ["state-marker", "template-marker", "compatibility-marker"] {
+    for marker in ["state-marker", "a1b2c3d4", "compatibility-marker"] {
         assert!(!debug.contains(marker));
     }
     assert!(!debug.contains(&key(1)));
@@ -304,4 +304,47 @@ fn real_peer_file_snapshot_is_admitted_by_aggregate() {
         config.profiles().keys().direct_peers[0].as_bytes(),
         &[3; 32]
     );
+}
+
+#[test]
+fn rejects_bad_primary_template_without_echoing_value() {
+    let mut values = values();
+    put(&mut values, "AWG_I3", "<unknown-secret-marker>");
+    let error = StartupConfig::parse(&ConfigInput::new(&values), admission(None)).unwrap_err();
+    assert_eq!(error.field, "AWG_I3");
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert!(!format!("{error} {error:?}").contains("secret-marker"));
+}
+
+#[test]
+fn all_twenty_template_fields_are_checked_on_admission() {
+    let mut values = values();
+    let mut fields = Vec::new();
+    for prefix in ["AWG", "AWG_FB", "AWG_FB2", "AWG_FB3"] {
+        if prefix != "AWG" {
+            for (suffix, value) in [
+                ("H1", "1"),
+                ("H2", "2"),
+                ("H3", "3"),
+                ("H4", "4"),
+                ("S1", "12"),
+                ("S2", "12"),
+            ] {
+                put(&mut values, &format!("{prefix}_{suffix}"), value);
+            }
+        }
+        for index in 1..=5 {
+            let field = format!("{prefix}_I{index}");
+            put(&mut values, &field, "<c>");
+            fields.push(field);
+        }
+    }
+    assert!(StartupConfig::parse(&ConfigInput::new(&values), admission(None)).is_ok());
+    for field in &fields {
+        put(&mut values, field, "<r 1501>");
+        let error = StartupConfig::parse(&ConfigInput::new(&values), admission(None)).unwrap_err();
+        assert_eq!(error.field, field.as_str());
+        assert_eq!(error.kind, ErrorKind::OutOfRange);
+        put(&mut values, field, "<c>");
+    }
 }

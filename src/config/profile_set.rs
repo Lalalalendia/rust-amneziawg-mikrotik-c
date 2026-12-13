@@ -17,7 +17,7 @@ pub struct ProfileAdmission<'a> {
     pub peer_file: Option<PeerFileContents<'a>>,
 }
 
-/// Numeric profiles and peer inputs have been checked. CPS remains raw text.
+/// Numeric profiles, peer inputs and CPS syntax/size have been checked.
 /// Fields are private so checked state cannot be mutated through this interface.
 pub struct ProfileSet<'a> {
     keys: KeyInputs<'a>,
@@ -49,11 +49,14 @@ impl<'a> ProfileSet<'a> {
             keys.header_protection.is_some(),
             admission.junk,
         )?;
+        let templates = TemplateInputs::primary(input);
+        templates.validate_primary()?;
+        fallback.validate_templates()?;
         Ok(Self {
             keys,
             primary,
             fallback,
-            templates: TemplateInputs::primary(input),
+            templates,
             summary,
         })
     }
