@@ -80,6 +80,34 @@ impl RunCounts {
     }
 }
 
+pub(in crate::runtime) fn drive(
+    deadline: Instant,
+    signal: StopSignal,
+    mut step: impl FnMut(Instant) -> Result<Poll, ComponentError>,
+) -> Result<(StopReason, RunCounts), ComponentError> {
+    let mut counts = RunCounts::default();
+    let reason = loop {
+        if let Some(reason) = signal.check() {
+            break reason;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            break StopReason::Deadline;
+        }
+        let poll = step(now)?;
+        if !counts.observe(poll) {
+            let wait = deadline
+                .saturating_duration_since(Instant::now())
+                .min(IDLE_WAIT);
+            counts.idle_waits = counts.idle_waits.saturating_add(1);
+            if let Some(reason) = signal.wait(wait) {
+                break reason;
+            }
+        }
+    };
+    Ok((reason, counts))
+}
+
 /// Run both directions under one owner until a stop request, disconnect or
 /// absolute monotonic deadline. A stop cancels queued traffic, not a drain.
 /// Check control before every poll. Idle and error-only polls wait briefly
@@ -94,25 +122,9 @@ pub fn run_fixed(
     if adapter.active_mode().is_none() {
         return Err(ComponentError::AdmissionClosed);
     }
-    let mut counts = RunCounts::default();
-    let reason = loop {
-        if let Some(reason) = signal.check() {
-            break reason;
-        }
-        if Instant::now() >= deadline {
-            break StopReason::Deadline;
-        }
-        let poll = adapter.step().ok_or(ComponentError::AdmissionClosed)?;
-        if !counts.observe(poll) {
-            let wait = deadline
-                .saturating_duration_since(Instant::now())
-                .min(IDLE_WAIT);
-            counts.idle_waits = counts.idle_waits.saturating_add(1);
-            if let Some(reason) = signal.wait(wait) {
-                break reason;
-            }
-        }
-    };
+    let (reason, counts) = drive(deadline, signal, |_| {
+        adapter.step().ok_or(ComponentError::AdmissionClosed)
+    })?;
     adapter.stop(reason)?;
     Ok(RunReport {
         reason,
