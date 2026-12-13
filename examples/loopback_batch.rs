@@ -179,10 +179,10 @@ mod linux {
 
         fn convert(&mut self, profile: &WireProfile, encode: bool) -> io::Result<()> {
             assert!(self.output.empty());
-            let mut count = 0;
-            for i in self.input.head..self.input.end {
+            let count = self.input.end - self.input.head;
+            for (index, i) in (self.input.head..self.input.end).enumerate() {
                 let input = &self.input.slots[i][..self.input.lengths[i]];
-                let output = &mut self.output.slots[count][..CAP];
+                let output = &mut self.output.slots[index][..CAP];
                 let frame = if encode {
                     profile.encode(input, output, CAP)
                 } else {
@@ -192,8 +192,7 @@ mod linux {
                 if frame.prelude_required || frame.length > CAP {
                     return Err(ErrorKind::InvalidData.into());
                 }
-                self.output.lengths[count] = frame.length;
-                count += 1;
+                self.output.lengths[index] = frame.length;
             }
             // Publish only after every conversion succeeds; on error the
             // experiment terminates without transmitting a partial batch.
