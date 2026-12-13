@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use super::{Route, SessionError, Sessions, Ticket};
+use super::{Route, SessionError, Sessions, Ticket, TransportStamp};
 use crate::protocol::native::{NativeHeader, NativeMessage};
 
 /// The trusted control path identifies the exact binding for a reply or
@@ -28,6 +28,14 @@ pub struct Delivery<'a> {
 impl Delivery<'_> {
     pub fn native(&self) -> &[u8] {
         self.native.as_bytes()
+    }
+
+    pub(crate) fn transport_stamp(&self) -> Option<TransportStamp> {
+        matches!(self.native.header(), NativeHeader::Transport { .. }).then_some(TransportStamp {
+            ticket: self.ticket,
+            revision: self.binding_revision,
+            planned_at: self.planned_at,
+        })
     }
 
     pub(super) fn initiation_snapshot(&self) -> Option<(u32, Ticket, u64)> {

@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use super::{PendingToken, Route, SessionError, Sessions, Ticket, index, valid};
+use super::{PendingToken, Route, SessionError, Sessions, Ticket, TransportStamp, index, valid};
 use crate::protocol::native::{NativeHeader, NativeMessage};
 
 /// Snapshot an exact established reverse binding. The trusted caller must
@@ -42,6 +42,14 @@ pub struct Ingress<'a> {
 impl Ingress<'_> {
     pub fn native(&self) -> &[u8] {
         self.native.as_bytes()
+    }
+
+    pub(crate) fn transport_stamp(&self) -> Option<TransportStamp> {
+        matches!(self.native.header(), NativeHeader::Transport { .. }).then_some(TransportStamp {
+            ticket: self.ticket,
+            revision: self.revision,
+            planned_at: self.planned_at,
+        })
     }
 
     pub const fn ticket(&self) -> Ticket {

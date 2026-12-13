@@ -9,7 +9,7 @@ use crate::protocol::native::NativeMessage;
 use crate::protocol::wire::{Conversion, FrameError, ServerCodecs};
 use crate::session::delivery::{Delivery, Target as DeliveryTarget};
 use crate::session::ingress::{Binding, Ingress, Target as IngressTarget};
-use crate::session::{PendingToken, Route, SessionError, Sessions, Ticket};
+use crate::session::{PendingToken, Route, SessionError, Sessions, Ticket, TransportStamp};
 
 #[cfg(test)]
 mod tests;
@@ -48,6 +48,12 @@ pub enum ClientApproval {
 pub struct Prepared<'native, 'wire> {
     delivery: Delivery<'native>,
     wire: &'wire [u8],
+}
+
+impl<'wire> Prepared<'_, 'wire> {
+    pub(crate) fn transport_payload(&self) -> Option<(TransportStamp, &'wire [u8])> {
+        Some((self.delivery.transport_stamp()?, self.wire))
+    }
 }
 
 pub struct ServerCore {
@@ -163,6 +169,10 @@ impl ServerCore {
 
     pub fn capture_pending(&self, peer: u8, server: u32, now: Instant) -> Option<PendingToken> {
         self.sessions.capture_pending(peer, server, now)
+    }
+
+    pub(crate) fn resolve_transport(&self, stamp: TransportStamp, now: Instant) -> Option<Route> {
+        self.sessions.resolve_transport(stamp, now)
     }
 
     pub fn expire(&mut self, now: Instant) -> usize {
