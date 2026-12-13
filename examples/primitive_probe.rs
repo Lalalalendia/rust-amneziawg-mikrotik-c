@@ -16,6 +16,7 @@ enum Operation {
     Hash,
     Mac,
     Stream,
+    AllocationControl,
 }
 
 impl Operation {
@@ -24,6 +25,7 @@ impl Operation {
             Self::Hash => "hash",
             Self::Mac => "mac",
             Self::Stream => "stream",
+            Self::AllocationControl => "control",
         }
     }
 
@@ -42,33 +44,68 @@ impl Operation {
                 let data = black_box(data);
                 Ok(u64::from(data[0]) + u64::from(data[data.len() - 1]))
             }
+            Self::AllocationControl => {
+                let allocation = black_box(Box::new([data[0]; 256]));
+                Ok(u64::from(black_box(allocation[0])))
+            }
         }
     }
 }
 
-fn measure(operation: Operation, length: usize) -> Result<(), StreamExhausted> {
+fn measure(operation: Operation, length: usize, iterations: u32) -> Result<(), StreamExhausted> {
     let mut data = [0u8; 4096];
     for (byte, value) in data.iter_mut().zip((0..=u8::MAX).cycle()) {
         *byte = value;
     }
     let mut checksum = 0u64;
     let start = Instant::now();
-    for _ in 0..ITERATIONS {
+    for _ in 0..iterations {
         data[0] = data[0].wrapping_add(1);
         checksum += operation.sample(&mut data[..length])?;
     }
     let elapsed = start.elapsed().as_nanos();
     println!(
-        "{}\t{length}\t{ITERATIONS}\t{elapsed}\t{checksum}",
+        "{}\t{length}\t{iterations}\t{elapsed}\t{checksum}",
         operation.name()
     );
     Ok(())
 }
 
-fn main() -> Result<(), StreamExhausted> {
+fn allocation_case(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let [flag, operation, length, iterations] = args else {
+        return Err("invalid measurement arguments".into());
+    };
+    if flag != "--alloc" {
+        return Err("invalid measurement mode".into());
+    }
+    let operation = match operation.as_str() {
+        "hash" => Operation::Hash,
+        "mac" => Operation::Mac,
+        "stream" => Operation::Stream,
+        "control" => Operation::AllocationControl,
+        _ => return Err("invalid operation".into()),
+    };
+    let length: usize = length.parse()?;
+    if !SIZES.contains(&length) {
+        return Err("unsupported measurement size".into());
+    }
+    let iterations = match iterations.as_str() {
+        "0001" => 1,
+        "1000" => 1000,
+        _ => return Err("unsupported measurement count".into()),
+    };
+    measure(operation, length, iterations)?;
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        return allocation_case(&args);
+    }
     for operation in [Operation::Hash, Operation::Mac, Operation::Stream] {
         for length in SIZES {
-            measure(operation, length)?;
+            measure(operation, length, ITERATIONS)?;
         }
     }
     Ok(())

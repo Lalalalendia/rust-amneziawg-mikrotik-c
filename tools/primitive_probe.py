@@ -9,12 +9,15 @@ import statistics
 import subprocess
 import tempfile
 
+from primitive_allocation import measure_allocations
+
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = "299ed4f8fea83c85a96f3096c50a36eda74a0e95"
 SAMPLES = 5
 ITERATIONS = 10000
 CASES = [(op, size) for op in ("hash", "mac", "stream") for size in (64, 1024, 4096)]
-CFLAGS = ["-O2", "-Wall", "-Wextra", "-Werror", "-std=c11", "-D_GNU_SOURCE"]
+CFLAGS = ["-O2", "-Wall", "-Wextra", "-Werror", "-std=c11", "-D_GNU_SOURCE",
+          "-flto", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections"]
 
 
 def run(args, cwd=ROOT, timeout=120):
@@ -80,6 +83,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--allocations", action="store_true")
     args = parser.parse_args()
     reference = args.reference.resolve()
     revision = run(["git", "rev-parse", "HEAD"], cwd=reference)
@@ -98,7 +102,10 @@ def main():
                         "--example", "primitive_probe", "--target-dir", str(temp / "target")],
                        cwd=ROOT, check=True, timeout=180)
         rust_executable = temp / "target/release/examples/primitive_probe"
-        rows = measure({"c": c_executable, "rust": rust_executable})
+        executables = {"c": c_executable, "rust": rust_executable}
+        rows = measure(executables)
+        if args.allocations:
+            measure_allocations(executables, CASES, args.out)
     metadata = dict(reference=revision, rust_revision=run(["git", "rev-parse", "HEAD"]),
                     compiler_c=run(["cc", "--version"]), c_flags=CFLAGS,
                     compiler_rust=run(["rustc", "+1.100.1", "-Vv"]),
