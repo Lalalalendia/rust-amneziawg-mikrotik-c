@@ -13,6 +13,10 @@ case "$target:$cpu" in
     *) echo "Unsupported target and CPU combination" >&2; exit 2 ;;
 esac
 mkdir -p target-evidence
+rm -f target-evidence/build-manifest.json
+temporary=$(mktemp -d)
+trap 'rm -rf "$temporary"' EXIT
+python3 -m unittest discover -s tools -p 'test_target_build_evidence.py' -v
 key="${target^^}"
 key="${key//-/_}"
 export "CARGO_TARGET_${key}_LINKER=rust-lld"
@@ -23,7 +27,9 @@ fi
 git rev-parse HEAD >target-evidence/revision
 rustc +1.100.1 -Vv >target-evidence/compiler
 printf '%s %s\n' "$target" "$cpu" >target-evidence/platform
-cargo +1.100.1 build --locked --release --target "$target" --bin awg-proxy
+cargo +1.100.1 metadata --locked --filter-platform "$target" --format-version 1 >"$temporary/metadata.json"
+cargo +1.100.1 build --locked --release --target "$target" --bin awg-proxy \
+    --message-format=json-render-diagnostics >"$temporary/build.jsonl"
 binary="target/$target/release/awg-proxy"
 readelf -h -l -d -A "$binary" >target-evidence/elf.txt
 grep -Eq "Machine:[[:space:]]+$machine[[:space:]]*$" target-evidence/elf.txt
@@ -46,3 +52,5 @@ timeout 420 cargo +1.100.1 test --locked --target "$target" \
     --test native_adversarial --example wire_parity -- --test-threads=1 \
     | tee target-evidence/tests.txt
 test "$(grep -c '^test result: ok.' target-evidence/tests.txt)" = 9
+python3 tools/target_build_evidence.py --root . --evidence target-evidence \
+    --temporary "$temporary" --target "$target" --cpu "$cpu"
