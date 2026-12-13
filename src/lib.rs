@@ -1,9 +1,10 @@
 #![forbid(unsafe_code)]
 
-//! Development foundation. The actual protocol and runtime are not implemented.
+//! Development foundation and bounded parsing primitives. The runtime is not implemented.
 
 pub mod config;
 pub mod crypto;
+pub mod protocol;
 
 /// Immutable C implementation revision used for parity comparisons.
 pub const REFERENCE_REVISION: &str = "299ed4f8fea83c85a96f3096c50a36eda74a0e95";
