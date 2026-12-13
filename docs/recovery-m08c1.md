@@ -1,0 +1,11 @@
+# M08C1 — prolonged recovery sequence and lifecycle controls
+
+Stacked on M08B2C (#91). This test-only package adds three controls using the existing supervised UDP lab, not a second runtime or a synthetic replacement transport.
+
+The long sequence performs 64 unsuccessful verified recovery trials with alternating IPv4-first and IPv6-first order. Each trial uses real loopback UDP and advances the supplied monotonic clock through the 250 ms family delay and strict 15 s deadline; the following attempt begins five seconds later. There are 32 silent trials, 16 wrong-receiver responses, and 16 policy-declined correlated responses. All 64 preserve the original listener, remote socket and epoch; ordinary packets reach the original peer before and after each trial, not either prospective peer. Socket accounting must return to two after every failed trial and never exceed three. After 1,280 seconds of modeled time, the next trial is allowed to succeed on IPv6. The test checks the old epoch is stale, performs 32 bidirectional payload round trips over the new route, then confirms zero accounted sockets and actual rebinding of the stopped pair's local addresses.
+
+A separate control starts a periodic verified DNS probe, then lets the watchdog supersede it with a deliberately held recovery lookup. The old spare must be retired and rebindable before the lookup finishes, while the active pair still forwards. Stop releases the pair without waiting for the worker result; the test releases the controlled worker and verifies that the late result cannot publish a route. This is not a claim that a real libc DNS call is interruptible or that the detached worker has already joined.
+
+The third control stops one service and starts another, then attempts recovery using the prior service epoch. The old token is rejected before the new candidate selector can run.
+
+These are modeled-time fault trials with actual local datagrams and sockets. They do not measure real-time sustained operation, host-wide file-descriptor or RSS growth, independent WireGuard authentication, simultaneous profile/port changes across a live network, or physical RouterOS resilience. They do not complete M08C or M15. Existing Foundation and target-smoke tests remain mandatory. No production source, dependency, CI policy, CLI activation, or release changes.
