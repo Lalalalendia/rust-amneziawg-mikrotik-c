@@ -1,0 +1,156 @@
+//! Single-owner composition of bounded session routing and shared wire codecs.
+//! The caller independently approves the message and peer. No live socket
+//! service, peer authentication, key exchange or payload decryption here.
+
+use std::time::{Duration, Instant};
+
+use crate::config::profile_set::ProfileSet;
+use crate::protocol::native::NativeMessage;
+use crate::protocol::wire::{Conversion, FrameError, ServerCodecs};
+use crate::session::delivery::{Delivery, Target as DeliveryTarget};
+use crate::session::ingress::{Binding, Ingress, Target as IngressTarget};
+use crate::session::{Route, SessionError, Sessions, Ticket};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ServerError {
+    Session(SessionError),
+    Wire(FrameError),
+    Declined,
+    PreludeRequired,
+}
+
+impl From<SessionError> for ServerError {
+    fn from(error: SessionError) -> Self {
+        Self::Session(error)
+    }
+}
+
+impl From<FrameError> for ServerError {
+    fn from(error: FrameError) -> Self {
+        Self::Wire(error)
+    }
+}
+
+/// Authorization from a caller-owned trusted control path, never inferred
+/// by this component from a UDP source, public MAC1 or packet counter.
+#[derive(Clone, Copy)]
+pub enum ClientApproval {
+    Initiation,
+    Transport(Binding),
+}
+
+/// The approved native bytes and encoded output stay borrowed for the
+/// lifetime of the plan. Revalidate the exact plan before any send.
+pub struct Prepared<'native, 'wire> {
+    delivery: Delivery<'native>,
+    wire: &'wire [u8],
+}
+
+pub struct ServerCore {
+    sessions: Sessions,
+    codecs: ServerCodecs,
+}
+
+impl ServerCore {
+    pub fn new(profiles: &ProfileSet<'_>, ttl: Duration) -> Result<Self, ServerError> {
+        Ok(Self {
+            codecs: ServerCodecs::new(profiles)?,
+            sessions: Sessions::new(ttl)?,
+        })
+    }
+
+    fn validate_route(&self, route: Route) -> Result<(), ServerError> {
+        if usize::from(route.peer) >= self.codecs.peer_count()
+            || usize::from(route.profile) >= self.codecs.profile_count()
+        {
+            return Err(FrameError::Profile.into());
+        }
+        Ok(())
+    }
+
+    pub fn capture_ingress(&self, ticket: Ticket, now: Instant) -> Option<Binding> {
+        self.sessions.capture_ingress(ticket, now)
+    }
+
+    /// Classify and decode with an explicit candidate layout, then request
+    /// independent approval of the exact native bytes and source route.
+    /// Rejected output is scratch only: no forwarding plan is returned.
+    pub fn receive<'a>(
+        &mut self,
+        source: Route,
+        wire: &[u8],
+        output: &'a mut [u8],
+        now: Instant,
+        approve: impl FnOnce(&NativeMessage<'_>, Route) -> Option<ClientApproval>,
+    ) -> Result<Ingress<'a>, ServerError> {
+        self.validate_route(source)?;
+        let converted = self.codecs.decode(source.profile, wire, output)?;
+        let message = NativeMessage::parse(&output[..converted.length], 1500)
+            .map_err(|_| FrameError::InvalidNative)?;
+        let target = match approve(&message, source).ok_or(ServerError::Declined)? {
+            ClientApproval::Initiation => IngressTarget::Initiation(source),
+            ClientApproval::Transport(binding) => IngressTarget::Transport { binding, source },
+        };
+        Ok(self.sessions.plan_approved_ingress(message, target, now)?)
+    }
+
+    pub fn resolve_ingress(&self, plan: &Ingress<'_>, now: Instant) -> Option<Route> {
+        self.sessions.resolve_ingress(plan, now)
+    }
+
+    fn convert(
+        &self,
+        route: Route,
+        native: &[u8],
+        output: &mut [u8],
+        udp_window: usize,
+    ) -> Result<Conversion, ServerError> {
+        self.validate_route(route)?;
+        let result = self
+            .codecs
+            .encode(route.peer, route.profile, native, output, udp_window)?;
+        if result.prelude_required {
+            return Err(ServerError::PreludeRequired);
+        }
+        Ok(result)
+    }
+
+    /// The trusted native-side caller explicitly authorizes the target.
+    /// Preview the route and convert before committing a response binding.
+    /// The single mutable owner prevents interleaved session changes.
+    /// A failed conversion or rejected binding yields no sendable plan.
+    pub fn prepare_delivery<'native, 'wire>(
+        &mut self,
+        native: &'native [u8],
+        target: DeliveryTarget,
+        output: &'wire mut [u8],
+        udp_window: usize,
+        now: Instant,
+    ) -> Result<Prepared<'native, 'wire>, ServerError> {
+        let message =
+            NativeMessage::parse(native, 1500).map_err(|_| FrameError::InvalidNative)?;
+        let route = self.sessions.preview_delivery(&message, target, now)?;
+        let result = self.convert(route, native, output, udp_window)?;
+        let delivery = self.sessions.plan_approved_delivery(message, target, now)?;
+        Ok(Prepared {
+            delivery,
+            wire: &output[..result.length],
+        })
+    }
+
+    pub fn resolve_delivery<'wire>(
+        &self,
+        plan: &Prepared<'_, 'wire>,
+        now: Instant,
+    ) -> Option<(Route, &'wire [u8])> {
+        let route = self.sessions.resolve_delivery(&plan.delivery, now)?;
+        Some((route, plan.wire))
+    }
+
+    pub fn expire(&mut self, now: Instant) -> usize {
+        self.sessions.expire(now)
+    }
+}

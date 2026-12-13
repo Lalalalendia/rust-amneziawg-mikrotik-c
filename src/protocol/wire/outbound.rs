@@ -1,6 +1,6 @@
 use zeroize::Zeroize;
 
-use super::profile::{Conversion, FrameError, MAX_FRAME, WireProfile, rewrite};
+use super::profile::{Conversion, FrameError, MAX_FRAME, Material, WireProfile, rewrite};
 use crate::crypto::entropy::fill_system_random;
 use crate::protocol::native::{MessageKind, NativeMessage};
 
@@ -40,6 +40,17 @@ impl WireProfile {
     ) -> Result<Conversion, FrameError> {
         let message =
             NativeMessage::parse(native, MAX_FRAME).map_err(|_| FrameError::InvalidNative)?;
+        self.encode_admitted(&message, output, udp_window, self.outgoing.as_ref())
+    }
+
+    pub(super) fn encode_admitted(
+        &self,
+        message: &NativeMessage<'_>,
+        output: &mut [u8],
+        udp_window: usize,
+        mac_key: Option<&Material>,
+    ) -> Result<Conversion, FrameError> {
+        let native = message.as_bytes();
         let kind = message.kind();
         if kind == MessageKind::Cookie && self.disable_cookies {
             return Err(FrameError::CookiesDisabled);
@@ -73,7 +84,7 @@ impl WireProfile {
             return Err(FrameError::Entropy);
         }
         body.copy_from_slice(native);
-        rewrite(body, kind, word, self.outgoing.as_ref());
+        rewrite(body, kind, word, mac_key);
         if let Err(error) = self.crypt(padding, kind, body) {
             packet.zeroize();
             return Err(error);

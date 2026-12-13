@@ -1,0 +1,158 @@
+//! Client ingress after independent authorization and structural decoding.
+//! Neither a UDP source nor a visible index/counter establishes peer identity.
+
+use std::time::Instant;
+
+use super::{Route, SessionError, Sessions, Ticket, index, valid};
+use crate::protocol::native::{NativeHeader, NativeMessage};
+
+/// Snapshot an exact established reverse binding. The trusted caller must
+/// retain this token with its observation; recapturing it for a delayed
+/// observation defeats the generation and binding-revision checks.
+#[derive(Clone, Copy)]
+pub struct Binding {
+    ticket: Ticket,
+    revision: u64,
+    server: u32,
+}
+
+#[derive(Clone, Copy)]
+pub enum Target {
+    Initiation(Route),
+    Transport { binding: Binding, source: Route },
+}
+
+/// Borrowed decoded packet and the generation that admitted it. It is not
+/// an authentication result. Resolve again immediately before forwarding.
+pub struct Ingress<'a> {
+    native: NativeMessage<'a>,
+    ticket: Ticket,
+    revision: u64,
+    planned_at: Instant,
+}
+
+impl Ingress<'_> {
+    pub fn native(&self) -> &[u8] {
+        self.native.as_bytes()
+    }
+
+    pub const fn ticket(&self) -> Ticket {
+        self.ticket
+    }
+}
+
+impl Sessions {
+    pub fn capture_ingress(&self, ticket: Ticket, now: Instant) -> Option<Binding> {
+        let entry = self.current_entry(ticket, now).ok()?;
+        let server = entry.server?;
+        if self.reverse[index(server)] != Some(ticket.slot) {
+            return None;
+        }
+        Some(Binding {
+            ticket,
+            revision: entry.binding_revision,
+            server,
+        })
+    }
+
+    fn admit_initiation(
+        &mut self,
+        sender: u32,
+        route: Route,
+        now: Instant,
+    ) -> Result<Ticket, SessionError> {
+        if sender == 0 {
+            return Err(SessionError::Invalid);
+        }
+        if let Some(ticket) = self.lookup(sender, now) {
+            let entry = self.current_entry(ticket, now)?;
+            if entry.route.peer != route.peer {
+                return Err(SessionError::Ownership);
+            }
+            // Do not turn a delayed handshake into a new established
+            // binding by inheriting the old server index.
+            if entry.server.is_some() {
+                return Err(SessionError::Stale);
+            }
+        }
+        self.admit(sender, route, now)
+    }
+
+    fn admit_transport(
+        &mut self,
+        binding: Binding,
+        source: Route,
+        receiver: u32,
+        counter: u64,
+        now: Instant,
+    ) -> Result<Ticket, SessionError> {
+        let entry = self.current_entry(binding.ticket, now)?;
+        if entry.binding_revision != binding.revision
+            || entry.server != Some(binding.server)
+            || self.reverse[index(binding.server)] != Some(binding.ticket.slot)
+        {
+            return Err(SessionError::Stale);
+        }
+        if receiver != binding.server
+            || source.peer != entry.route.peer
+            || source.profile != entry.route.profile
+        {
+            return Err(SessionError::Ownership);
+        }
+        if !valid(source.address) {
+            return Err(SessionError::Invalid);
+        }
+        match self.observe(source.peer, receiver, source.address, counter, now) {
+            Ok(_) => {}
+            Err(SessionError::Counter) if source.address == entry.route.address => {
+                // Out-of-order packets on the same route can still reach
+                // native WireGuard. No replay or leap refreshes our state.
+            }
+            Err(error) => return Err(error),
+        }
+        let current = self.slots[binding.ticket.slot].ok_or(SessionError::Stale)?;
+        Ok(Ticket {
+            generation: current.generation,
+            ..binding.ticket
+        })
+    }
+
+    /// The caller independently approves the exact decoded message, source,
+    /// peer and profile before invoking this API. Only client initiation and
+    /// established client transport are admitted in this stage. Responses to
+    /// server-initiated handshakes and client cookies need separate tracking.
+    pub fn plan_approved_ingress<'a>(
+        &mut self,
+        native: NativeMessage<'a>,
+        target: Target,
+        now: Instant,
+    ) -> Result<Ingress<'a>, SessionError> {
+        let ticket = match (native.header(), target) {
+            (NativeHeader::Initiation { sender }, Target::Initiation(route)) => {
+                self.admit_initiation(sender, route, now)?
+            }
+            (
+                NativeHeader::Transport { receiver, counter },
+                Target::Transport { binding, source },
+            ) => self.admit_transport(binding, source, receiver, counter, now)?,
+            _ => return Err(SessionError::Invalid),
+        };
+        let entry = self.current_entry(ticket, now)?;
+        Ok(Ingress {
+            native,
+            ticket,
+            revision: entry.binding_revision,
+            planned_at: now,
+        })
+    }
+
+    /// No new lookup by visible index at send time. Expiry, movement, rekey,
+    /// reverse rebind, a different table, or backward time retires the plan.
+    pub fn resolve_ingress(&self, plan: &Ingress<'_>, now: Instant) -> Option<Route> {
+        let entry = self.current_entry(plan.ticket, now).ok()?;
+        if now < plan.planned_at || entry.binding_revision != plan.revision {
+            return None;
+        }
+        Some(entry.route)
+    }
+}

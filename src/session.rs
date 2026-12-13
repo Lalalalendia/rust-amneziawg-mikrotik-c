@@ -5,6 +5,9 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+pub mod delivery;
+pub mod ingress;
+
 const CAPACITY: usize = 4096;
 const PROBES: usize = 4;
 const MAX_LEAP: u64 = 1 << 24;
@@ -39,6 +42,7 @@ pub struct Route {
 struct Entry {
     client: u32,
     server: Option<u32>,
+    binding_revision: u64,
     last_counter: Option<u64>,
     generation: u64,
     route: Route,
@@ -115,6 +119,16 @@ impl Sessions {
         self.slots[slot].filter(|e| now.saturating_duration_since(e.touched) < self.ttl)
     }
 
+    fn current_entry(&self, ticket: Ticket, now: Instant) -> Result<Entry, SessionError> {
+        self.active(ticket.slot, now)
+            .filter(|entry| {
+                self.owner == ticket.owner
+                    && entry.generation == ticket.generation
+                    && entry.touched <= now
+            })
+            .ok_or(SessionError::Stale)
+    }
+
     fn probe(&self, client: u32, now: Instant) -> Result<usize, SessionError> {
         let mut free = None;
         for offset in 0..PROBES {
@@ -181,6 +195,7 @@ impl Sessions {
             generation,
             touched: now,
             server: self.slots[slot].and_then(|e| e.server),
+            binding_revision: self.slots[slot].map_or(0, |e| e.binding_revision),
             last_counter: self.slots[slot].and_then(|e| e.last_counter),
         });
         Ok(Ticket {
@@ -240,6 +255,11 @@ impl Sessions {
             return Err(SessionError::Capacity);
         }
         if current.server != Some(server) {
+            // A -> B -> A cannot resurrect a previously queued route.
+            current.binding_revision = current
+                .binding_revision
+                .checked_add(1)
+                .ok_or(SessionError::GenerationExhausted)?;
             self.remove(ticket.slot);
             current.server = Some(server);
             current.last_counter = None;
