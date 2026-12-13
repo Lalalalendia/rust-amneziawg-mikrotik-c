@@ -1,0 +1,6 @@
+crate	version	status	registry_sha256	purpose	stage
+base64	0.22.1	existing	72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6	strict 32-byte key decoding	M03B1
+blake2	0.10.6	selected	46502ad458c9a52b69d4d4d32775c788b7a1b85e8bc9d482d92250fc0e3f8efe	BLAKE2s-256 and native keyed 128-bit MAC	M03B1
+chacha20	0.9.1	selected	c3613f74bd2eac03dad61bd53dbe620703d4371614fe0bc3b9f04dd36fe4e818	IETF stream cipher and checked stream API	M03B2
+getrandom	0.2.17	selected	ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0	OS entropy with propagated errors	M03B2
+zeroize	1.8.2	selected	b97154e67e32c85465826e8bcc1c59429aaaf107c1e4a9e53c8d8ccd5eff88d0	owned secret-buffer cleanup	M03B2
