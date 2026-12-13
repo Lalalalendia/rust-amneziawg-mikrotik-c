@@ -263,6 +263,8 @@ def measure(binary, backend, cpus, direction, size, rate, identity=False, native
             params["AWG_TEST_WAIT"] = "1"
         if backend == "batch_wait":
             params["AWG_TEST_BATCH_WAIT"] = "1"
+        if backend == "mapped_batch_wait":
+            params["AWG_TEST_BATCH_MAP"] = "1"
         if backend != "c":
             cmd.extend(str(a[1]) for a in (front, client.getsockname(), server.getsockname()))
         proc = subprocess.Popen(
@@ -297,7 +299,13 @@ def main():
     parser.add_argument("--wait", action="store_true", help="compare Rust readiness wait")
     parser.add_argument("--batch", type=Path, help="compare codec-free batch busy and wait")
     parser.add_argument("--native-driver", type=Path, help="use native paced sender and batched receiver")
+    parser.add_argument("--mapped-batch", action="store_true", help="compare real codec in batch wait mode")
+    parser.add_argument("--fixed-headers", action="store_true", help="use H1-H4 100/200/300/400 in mapped comparison")
     args = parser.parse_args()
+    if args.mapped_batch and (not args.batch or not args.native_driver):
+        parser.error("--mapped-batch requires --batch and --native-driver")
+    if args.fixed_headers and not args.mapped_batch:
+        parser.error("--fixed-headers requires --mapped-batch")
     cpus = sorted(os.sched_getaffinity(0))
     if len(cpus) < 3:
         raise RuntimeError("three logical CPUs required")
@@ -316,12 +324,20 @@ def main():
     if args.batch:
         owners.extend([("batch", args.batch), ("batch_wait", args.batch)])
     rates = (200_000, 350_000) if args.batch else RATES
+    identity = bool(args.relay or args.wait or args.batch)
+    if args.mapped_batch:
+        owners = [("c", args.reference), ("rust", args.rust),
+                  ("wait", args.rust), ("mapped_batch_wait", args.batch)]
+        identity = not args.fixed_headers
+        if identity:
+            owners.append(("batch_wait", args.batch))
+        rates = (80_000, 350_000)
     for sample in range(REPEATS):
         for size in SIZES:
             for direction in ("outbound", "inbound"):
                 for rate in rates:
                     for backend, binary in owners[::1 if sample % 2 == 0 else -1]:
-                        result = measure(binary, backend, cpus, direction, size, rate, bool(args.relay or args.wait or args.batch), args.native_driver)
+                        result = measure(binary, backend, cpus, direction, size, rate, identity, args.native_driver)
                         writer.writerow([sample, backend, direction, size, rate, *result])
                         sys.stdout.flush()
 
