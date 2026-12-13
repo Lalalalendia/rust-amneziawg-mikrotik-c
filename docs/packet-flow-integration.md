@@ -24,3 +24,19 @@ The first consolidation head 782c3f99 passed all 15 workflows, including codec r
 PR #81 corrected head ff524a69 also passed 7/7 checks, including 96-row run 49134047424. For fixed nonidentity 1400-byte outbound at 350k target: C 152506 delivered PPS (0% loss), mapped batch 101817 (34.008%), in-place batch 106695 (30.861%). Owner CPU cost approximately 6524/9772/9302 ns per delivered packet respectively. In-place improves delivery by 4.8% and CPU cost by 4.8% relative to mapped batch on that runner; no universal C parity or low-load improvement. Direct calibration was limited to about 198447 PPS at 1400 bytes despite 350k target; actual offered adapter rates about 152–154k. Inbound in-place offered differed by more than 2% from mapped, so don't assert matched CPU superiority there. The #81 methods remain optional, constrained to fixed no-padding/no-HP transport, with unchanged fallback. No change to default runtime or protected-profile codec.
 
 The combined matrix now retains every #80 control and adds in-place: six identity backends and five fixed-header backends; 2 sizes × 2 directions × 2 rates × 2 repeats = 176 adapter samples. The native direct calibration and exact key validation remain. Run triggers include wire codec, fixed runtime, transport and manifest changes; bounded job/cohort timeouts increased to accommodate the additional rows. This supersedes the earlier paragraph excluding #81, but does not imply fresh CI acceptance. Both original PRs and their historical evidence remain available. No production service activation. Recheck all new integration workflows before merging or closing superseded PRs.
+
+
+## Third integration revision
+
+The second consolidation head 8fb52469 passed 15/15 workflows, including all 176 ordinary load rows in run 49137151116. PR #86 head 1ea0bf1d passed 8/8 workflows, including all 144 protected-profile rows and 12 calibration rows in run 49137678053. Main advanced to 2a395dd4 (M08A3 verified fallback trial). Compared changes from cf50f56e: ten newer main files, no overlap with the 30 research files. Preserve all newer main changes and carry both verified packages into the existing consolidation. These historical passes do not certify the new combined head.
+
+Ordinary fixed-header 1400-byte outbound at 350k target on the second consolidation runner: C 308954 delivered PPS, mapped batch 165698, in-place batch 180223, with 0%, 47.741%, 43.019% loss respectively. In-place vs mapped +8.8% delivery with offered rates within 2%; process CPU cost 6005 to 5521 ns/delivery (-8.1%). C received a somewhat lower offered rate than either Rust batch mode, but still delivered much more. No universal parity.
+
+Protected baseline, 1400-byte outbound at 350k target, C / single wait / mapped batch delivered PPS:
+- fixed_pad: 317103 / 126368 / 149721; loss 0 / 60.938 / 53.713%.
+- fixed_hp: 316493 / 124694 / 146703; loss 0.005 / 61.733 / 55.004%.
+- range_hp: 329292 / 119578 / 141356; loss 0 / 64.237 / 57.747%.
+
+At 80k target the protected cohorts essentially deliver all offered packets, with C using less process CPU. Batching increases Rust delivered rate under overload by around 18% against single wait; the unprotected padded profile already shows a large gap. The fixture verifies bytes, not real WireGuard authentication, and target PPS is not guaranteed offered load. Comparisons across C/Rust with offered rates differing by more than 2% are descriptive, not matched CPU comparisons. Optimize scheduling/syscall and buffer costs as well as cryptographic preparation; do not infer a cryptographic cause from the entire gap.
+
+Research only: no production service activation, no default runtime replacement, no RNG or protected-codec optimization. Preserve original evidence and old PRs until the updated consolidation passes CI.

@@ -1,6 +1,8 @@
 /* Bounded synthetic localhost load generator/receiver for performance tests.
  * No external address or production protocol processing. */
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include <arpa/inet.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -62,13 +64,28 @@ static uint64_t get_le(const uint8_t *src, unsigned bytes) {
     return result;
 }
 
+#ifdef AWG_PROTECTED_FIXTURES
+#include "protected_udp_fixture.h"
+#endif
+
+static size_t wire_padding(uint32_t word) {
+#ifdef AWG_PROTECTED_FIXTURES
+    if (fixture_enabled && word == 400) return FIXTURE_PAD;
+#else
+    (void)word;
+#endif
+    return 0;
+}
+
 static void output(const uint8_t *bitmap, size_t planned) {
     require(fwrite(bitmap, 1, planned, stdout) == planned && !fflush(stdout), "result output");
 }
 
 static void send_load(int fd, struct sockaddr_in peer, uint32_t word, size_t size,
                       uint64_t planned, uint64_t rate, uint64_t start, uint8_t *seen) {
-    uint8_t data[CAP];
+    uint8_t storage[CAP];
+    size_t padding = wire_padding(word);
+    uint8_t *data = storage + padding;
     memset(data, 0x59, size);
     put_le(data, word, 4);
     put_le(data + 4, 1, 4);
@@ -89,9 +106,20 @@ static void send_load(int fd, struct sockaddr_in peer, uint32_t word, size_t siz
         next = slot + 1;
         attempted++;
         put_le(data + 8, slot + 1, 8);
-        ssize_t n = sendto(fd, data, size, MSG_DONTWAIT,
+        uint8_t *packet = data;
+#ifdef AWG_PROTECTED_FIXTURES
+        if (padding) {
+            /* The synthetic transform mutates the transport header. Restore
+             * it each time; seed is for test fixtures, not real traffic. */
+            put_le(data, 4, 4);
+            put_le(data + 4, 1, 4);
+            packet = fixture_encode(storage, size, start + slot);
+        }
+#endif
+        size_t length = size + padding;
+        ssize_t n = sendto(fd, packet, length, MSG_DONTWAIT,
                            (const struct sockaddr *)&peer, sizeof(peer));
-        if (n == (ssize_t)size) seen[slot] = 1;
+        if (n == (ssize_t)length) seen[slot] = 1;
         else require(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK ||
                                errno == EINTR || errno == ENOBUFS), "sendto");
     }
@@ -105,6 +133,7 @@ static void send_load(int fd, struct sockaddr_in peer, uint32_t word, size_t siz
 static void receive_load(int fd, struct sockaddr_in peer, uint32_t word, size_t size,
                          uint64_t planned, uint64_t rate, uint64_t start, uint8_t *seen) {
     uint8_t data[BATCH][CAP], expected[CAP];
+    size_t padding = wire_padding(word);
     struct sockaddr_in sources[BATCH];
     struct iovec vectors[BATCH];
     struct mmsghdr messages[BATCH];
@@ -133,15 +162,20 @@ static void receive_load(int fd, struct sockaddr_in peer, uint32_t word, size_t 
         }
         uint64_t arrived = now(CLOCK_MONOTONIC);
         for (int i = 0; i < n; ++i) {
-            require(messages[i].msg_len == size &&
+            require(messages[i].msg_len == size + padding &&
                     !(messages[i].msg_hdr.msg_flags & MSG_TRUNC) &&
                     messages[i].msg_hdr.msg_namelen == sizeof(sources[i]) &&
                     sources[i].sin_family == AF_INET &&
                     sources[i].sin_addr.s_addr == peer.sin_addr.s_addr &&
                     sources[i].sin_port == peer.sin_port, "source or datagram length");
-            require(get_le(data[i], 4) == word && get_le(data[i] + 4, 4) == 1 &&
-                    !memcmp(data[i] + 16, expected + 16, size - 16), "payload corruption");
-            uint64_t seq = get_le(data[i] + 8, 8);
+            uint8_t *packet = data[i];
+#ifdef AWG_PROTECTED_FIXTURES
+            if (padding) packet = fixture_decode(packet, size + padding);
+#endif
+            require(get_le(packet, 4) == (padding ? 4 : word) &&
+                    get_le(packet + 4, 4) == 1 &&
+                    !memcmp(packet + 16, expected + 16, size - 16), "payload corruption");
+            uint64_t seq = get_le(packet + 8, 8);
             require(seq > 0 && seq <= planned && !seen[seq - 1], "duplicate or invalid sequence");
             seen[seq - 1] = 1;
             tail += arrived >= end;
@@ -152,6 +186,19 @@ static void receive_load(int fd, struct sockaddr_in peer, uint32_t word, size_t 
 }
 
 int main(int argc, char **argv) {
+#ifdef AWG_PROTECTED_FIXTURES
+    fixture_init();
+    if (argc == 2 && !strcmp(argv[1], "decode-startup")) {
+        require(fixture_enabled, "fixture profile required");
+        fixture_decode_startup();
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "decode-transport")) {
+        require(fixture_enabled, "fixture profile required");
+        fixture_decode_transport();
+        return 0;
+    }
+#endif
     require(argc == 9, "mode fd peer_port word bytes planned rate start_ns");
     uint64_t fd_arg = number(argv[2]), port = number(argv[3]), word = number(argv[4]);
     uint64_t size = number(argv[5]), planned = number(argv[6]), rate = number(argv[7]);

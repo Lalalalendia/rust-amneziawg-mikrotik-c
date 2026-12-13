@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use zeroize::{Zeroize, Zeroizing};
 
-use super::{FixedAdapter, FixedPair, Live, StartError};
+use super::{FixedAdapter, FixedPair, Live, StartError, WireProfile};
 use crate::config::general::{GeneralConfig, Mode};
 use crate::config::profile_set::ProfileSet;
 use crate::dns::{Candidates, Query, Rotation};
@@ -287,11 +287,17 @@ impl Trial {
         }
         if let Some(replay) = &self.replay {
             let (_, primary) = live.udp.ports();
-            if replied(primary, live, replay.sender, self.limit, approve) {
+            if replied(primary, &live.profile, replay.sender, self.limit, approve) {
                 return DialStatus::Primary;
             }
             if replay.contacted
-                && replied(&self.alternate, live, replay.sender, self.limit, approve)
+                && replied(
+                    &self.alternate,
+                    &live.profile,
+                    replay.sender,
+                    self.limit,
+                    approve,
+                )
             {
                 return DialStatus::Alternate;
             }
@@ -319,7 +325,7 @@ impl Trial {
 
 pub(super) fn replied(
     port: &Port,
-    live: &Live,
+    profile: &WireProfile,
     sender: u32,
     limit: usize,
     approve: &mut impl FnMut(SocketAddr, &[u8]) -> bool,
@@ -330,7 +336,7 @@ pub(super) fn replied(
     };
     let mut native = Zeroizing::new([0; RESPONSE_BYTES]);
     if size <= limit {
-        if let Ok(frame) = live.profile.decode(&wire[..size], &mut native[..]) {
+        if let Ok(frame) = profile.decode(&wire[..size], &mut native[..]) {
             let bytes = &native[..frame.length];
             let header = NativeMessage::parse(bytes, limit)
                 .ok()
