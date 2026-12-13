@@ -1,5 +1,6 @@
 """Process control for the bounded native localhost load probe."""
 from contextlib import closing
+import csv
 import os
 from pathlib import Path
 import socket
@@ -77,6 +78,38 @@ def selftest(binary):
         assert elapsed > 0 and sent == seen
         print("Native direct UDP control: PASS")
 
+def calibrate(binary):
+    """Measure direct loopback without attributing driver limits to the adapter."""
+    cpus = sorted(os.sched_getaffinity(0))
+    if len(cpus) < 3:
+        raise RuntimeError("three CPUs required for matched direct control")
+    writer = csv.writer(sys.stdout, lineterminator="\n")
+    writer.writerow(["bytes", "target_pps", "planned", "attempted", "accepted",
+                     "received", "loss", "skipped_slots", "elapsed_ns",
+                     "sender_cpu_ns", "receiver_cpu_ns", "tail_received"])
+    for size in (64, 1400):
+        for rate in (200_000, 350_000):
+            with closing(socket.socket(socket.AF_INET, socket.SOCK_DGRAM)) as sender, \
+                 closing(socket.socket(socket.AF_INET, socket.SOCK_DGRAM)) as receiver:
+                sender.bind(("127.0.0.1", 0))
+                receiver.bind(("127.0.0.1", 0))
+                sent, attempted, elapsed, sender_cpu, seen, tail, receiver_cpu, *_ = run_native(
+                    binary, sender, receiver, receiver.getsockname(), sender.getsockname(),
+                    (4, 4), size, rate, 2, cpus[0], cpus[2], os.getpid(),
+                    lambda _: (0, 0),
+                )
+                planned = 2 * rate
+                accepted, received = sum(sent), sum(seen)
+                assert 0 < received <= accepted <= attempted <= planned
+                assert not any(b and not a for a, b in zip(sent, seen, strict=True))
+                assert elapsed > 0 and tail <= received
+                writer.writerow([size, rate, planned, attempted, accepted, received,
+                                 accepted - received, planned - attempted, elapsed,
+                                 sender_cpu, receiver_cpu, tail])
+
 
 if __name__ == "__main__":
-    selftest(Path(sys.argv[1]))
+    if len(sys.argv) == 3 and sys.argv[2] == "--calibrate":
+        calibrate(Path(sys.argv[1]))
+    else:
+        selftest(Path(sys.argv[1]))
