@@ -1,0 +1,70 @@
+name: OCI container archive probe
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/oci-archive.yml'
+      - 'tools/oci_archive.py'
+      - 'tools/test_oci_archive.py'
+      - 'tools/verify_oci_copy.py'
+      - 'tools/classic_archive.py'
+      - 'tools/test_classic_archive.py'
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-linux-musl
+          - aarch64-unknown-linux-musl
+          - armv7-unknown-linux-musleabihf
+          - armv5te-unknown-linux-musleabi
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --target "${{ matrix.target }}"
+      - name: Install independent OCI transport
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends skopeo
+      - name: Build and verify OCI archive
+        env:
+          TARGET: "${{ matrix.target }}"
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tools -p 'test_oci_archive.py' -v
+          key="${TARGET^^}"
+          key="${key//-/_}"
+          export "CARGO_TARGET_${key}_LINKER=rust-lld"
+          cargo +1.100.1 build --locked --release --target "$TARGET" --bin awg-proxy
+          binary="target/$TARGET/release/awg-proxy"
+          mkdir -p oci-evidence
+          git rev-parse HEAD >oci-evidence/revision
+          skopeo --version >oci-evidence/skopeo-version
+          readelf -h -l -d -A "$binary" >oci-evidence/elf.txt
+          if grep -Eq 'INTERP|NEEDED' oci-evidence/elf.txt; then exit 1; fi
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 tools/oci_archive.py --target "$TARGET" --binary "$binary" \
+            --epoch "$(git show -s --format=%ct HEAD)" \
+            --output "$tmp/image.tar.gz" --report oci-evidence/archive.json
+          gzip -dc "$tmp/image.tar.gz" >"$tmp/image.tar"
+          skopeo copy --preserve-digests "oci-archive:$tmp/image.tar:development" \
+            "dir:$tmp/copied" | tee oci-evidence/skopeo-copy.txt
+          python3 tools/verify_oci_copy.py --report oci-evidence/archive.json \
+            --copied "$tmp/copied" | tee oci-evidence/verification.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: oci-report-${{ matrix.target }}
+          path: oci-evidence/
+          retention-days: 30
+          if-no-files-found: warn
