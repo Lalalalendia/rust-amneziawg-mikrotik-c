@@ -117,8 +117,7 @@ fn server_combines_inline_and_supplied_file_without_duplicate_peers() {
         path: "peers",
         text: &contents,
     };
-    let config =
-        StartupConfig::parse(&ConfigInput::new(&values), admission(Some(file))).unwrap();
+    let config = StartupConfig::parse(&ConfigInput::new(&values), admission(Some(file))).unwrap();
     let peers = &config.profiles().keys().direct_peers;
     assert_eq!(peers.len(), 3);
     for (peer, expected) in peers.iter().zip([2, 3, 4]) {
