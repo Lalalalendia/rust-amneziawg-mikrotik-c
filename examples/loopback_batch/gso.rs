@@ -7,6 +7,34 @@ use std::os::fd::AsRawFd;
 const MAX_SEGMENTS: usize = 64;
 const MAX_PAYLOAD: usize = 65_507;
 
+// Owner-local counters; never record payload, addresses or key material.
+// Enabled for both sides of the measured A/B; no atomics on packet I/O.
+#[derive(Default)]
+pub(super) struct Counters {
+    pub(super) attempts: u64,
+    pub(super) calls: u64,
+    pub(super) segments: u64,
+    pub(super) retries: u64,
+    pub(super) fallbacks: u64,
+    pub(super) ordinary_calls: u64,
+    pub(super) ordinary_packets: u64,
+}
+
+impl Counters {
+    pub(super) fn report(&self, direction: &str, pending: usize) {
+        println!(
+            "gso-report,{direction},{},{},{},{},{},{},{},{pending}",
+            self.attempts,
+            self.calls,
+            self.segments,
+            self.retries,
+            self.fallbacks,
+            self.ordinary_calls,
+            self.ordinary_packets
+        );
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Run {
     count: usize,
@@ -114,7 +142,7 @@ fn send<const STRIDE: usize>(
         libc::sendmsg(
             socket.as_raw_fd(),
             &header,
-            libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL,
+            (libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL) as _,
         )
     };
     if result < 0 {
@@ -132,6 +160,7 @@ pub(super) fn try_send<const STRIDE: usize>(
     slots: &[[u8; STRIDE]],
     lengths: &[usize],
     enabled: &mut bool,
+    counters: Option<&mut Counters>,
 ) -> io::Result<Option<usize>> {
     if !*enabled {
         return Ok(None);
@@ -142,7 +171,20 @@ pub(super) fn try_send<const STRIDE: usize>(
     let Some(run) = plan(lengths) else {
         return Ok(None);
     };
-    classify(send(socket, slots, lengths, run), run, enabled)
+    let result = classify(send(socket, slots, lengths, run), run, enabled);
+    if let Some(stats) = counters {
+        stats.attempts += 1;
+        match &result {
+            Ok(Some(0)) => stats.retries += 1,
+            Ok(Some(sent)) => {
+                stats.calls += 1;
+                stats.segments += *sent as u64;
+            }
+            Ok(None) => stats.fallbacks += 1,
+            Err(_) => {}
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -218,7 +260,7 @@ mod tests {
         let slots = [[11u8; 64], [22u8; 64], [33u8; 64]];
         let lengths = [64, 64, 32];
         let mut enabled = true;
-        match try_send(&sender, &slots, &lengths, &mut enabled).unwrap() {
+        match try_send(&sender, &slots, &lengths, &mut enabled, None).unwrap() {
             Some(3) => assert!(enabled),
             None => {
                 // Older/unsupported kernel: explicitly exercise fallback.
