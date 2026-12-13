@@ -85,7 +85,7 @@ def measure(name, backend, binary, helper, cpus, direction, size, rate):
         cmd = ["taskset", "-c", str(cpus[1]), str(binary.resolve())]
         if backend == "wait":
             params["AWG_TEST_WAIT"] = "1"
-        if backend in ("mapped_batch_wait", "mapped_batch_drain"):
+        if backend in ("mapped_batch_wait", "mapped_batch_drain", "baseline_mapped_batch_wait"):
             params["AWG_TEST_BATCH_MAP"] = "1"
         if backend == "mapped_batch_drain":
             params["AWG_TEST_BATCH_DRAIN"] = "1"
@@ -136,6 +136,7 @@ def main():
     parser.add_argument("--rust", type=Path, required=True)
     parser.add_argument("--batch", type=Path, required=True)
     parser.add_argument("--helper", type=Path, required=True)
+    parser.add_argument("--baseline-batch", type=Path, help="previous Rust mapped batch binary")
     parser.add_argument("--profile", choices=PROFILES, required=True)
     parser.add_argument("--calibration", type=Path, required=True)
     parser.add_argument("--drain", action="store_true", help="include bounded direction drain")
@@ -160,6 +161,8 @@ def main():
             for rate in RATES:
                 writer.writerow(direct(args.helper, cpus, size, rate, 2))
     owners = [("c", args.reference), ("wait", args.rust), ("mapped_batch_wait", args.batch)]
+    if args.baseline_batch:
+        owners.insert(2, ("baseline_mapped_batch_wait", args.baseline_batch))
     if args.drain:
         owners.append(("mapped_batch_drain", args.batch))
     writer = csv.writer(sys.stdout, lineterminator="\n")
