@@ -27,7 +27,7 @@ key="${key//-/_}"
 
 # Share only the registry/toolchain on this host. Compilation outputs and
 # checkout paths are independent, and neither build can fetch from the network.
-cargo +1.100.1 fetch --locked --target "$target"
+cargo +1.100.1 fetch --locked
 for label in a b; do
     source="$tmp/source-$label"
     build="$tmp/build-$label"
