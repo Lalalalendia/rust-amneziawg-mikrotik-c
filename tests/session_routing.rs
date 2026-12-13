@@ -1,3 +1,6 @@
+#[path = "session_routing/ingress.rs"]
+mod ingress;
+
 use awg_proxy_rust::protocol::native::NativeMessage;
 use awg_proxy_rust::session::delivery::Target;
 use awg_proxy_rust::session::{Route, SessionError, Sessions};

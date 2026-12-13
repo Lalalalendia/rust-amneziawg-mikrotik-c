@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 pub mod delivery;
+pub mod ingress;
 
 const CAPACITY: usize = 4096;
 const PROBES: usize = 4;
@@ -116,6 +117,16 @@ impl Sessions {
 
     fn active(&self, slot: usize, now: Instant) -> Option<Entry> {
         self.slots[slot].filter(|e| now.saturating_duration_since(e.touched) < self.ttl)
+    }
+
+    fn current_entry(&self, ticket: Ticket, now: Instant) -> Result<Entry, SessionError> {
+        self.active(ticket.slot, now)
+            .filter(|entry| {
+                self.owner == ticket.owner
+                    && entry.generation == ticket.generation
+                    && entry.touched <= now
+            })
+            .ok_or(SessionError::Stale)
     }
 
     fn probe(&self, client: u32, now: Instant) -> Result<usize, SessionError> {

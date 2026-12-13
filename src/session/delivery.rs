@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use super::{Entry, Route, SessionError, Sessions, Ticket};
+use super::{Route, SessionError, Sessions, Ticket};
 use crate::protocol::native::{NativeHeader, NativeMessage};
 
 /// The trusted control path identifies the exact binding for a reply or
@@ -32,16 +32,6 @@ impl Delivery<'_> {
 }
 
 impl Sessions {
-    fn delivery_entry(&self, ticket: Ticket, now: Instant) -> Result<Entry, SessionError> {
-        self.active(ticket.slot, now)
-            .filter(|entry| {
-                self.owner == ticket.owner
-                    && entry.generation == ticket.generation
-                    && entry.touched <= now
-            })
-            .ok_or(SessionError::Stale)
-    }
-
     fn delivery_ticket(
         &self,
         header: NativeHeader,
@@ -58,7 +48,7 @@ impl Sessions {
                 | NativeHeader::Transport { receiver, .. },
                 Target::Session(ticket),
             ) => {
-                let entry = self.delivery_entry(ticket, now)?;
+                let entry = self.current_entry(ticket, now)?;
                 if entry.client != receiver {
                     return Err(SessionError::Ownership);
                 }
@@ -81,7 +71,7 @@ impl Sessions {
     ) -> Result<Delivery<'a>, SessionError> {
         let header = native.header();
         let ticket = self.delivery_ticket(header, target, now)?;
-        let entry = self.delivery_entry(ticket, now)?;
+        let entry = self.current_entry(ticket, now)?;
         match header {
             NativeHeader::Response { sender, .. } => {
                 if entry.server.is_some_and(|server| server != sender) {
@@ -94,7 +84,7 @@ impl Sessions {
             }
             _ => {}
         }
-        let entry = self.delivery_entry(ticket, now)?;
+        let entry = self.current_entry(ticket, now)?;
         Ok(Delivery {
             native,
             ticket,
@@ -107,7 +97,7 @@ impl Sessions {
     /// A server-initiated handshake must still target the newest live
     /// binding for that peer. No table mutation or fallback on failure.
     pub fn resolve_delivery(&self, plan: &Delivery<'_>, now: Instant) -> Option<Route> {
-        let entry = self.delivery_entry(plan.ticket, now).ok()?;
+        let entry = self.current_entry(plan.ticket, now).ok()?;
         if now < plan.planned_at || entry.binding_revision != plan.binding_revision {
             return None;
         }
