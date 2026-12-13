@@ -5,5 +5,5 @@ fn system_entropy_smoke() {
     let mut buffer = [0; 32];
     fill_system_random(&mut buffer).unwrap();
     let seed = system_seed().unwrap();
-    assert_eq!(seed.len(), 32);
+    assert_eq!(seed.as_bytes().len(), 32);
 }
