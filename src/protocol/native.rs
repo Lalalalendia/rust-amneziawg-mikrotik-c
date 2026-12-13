@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use crate::buffer::PacketWindow;
+
 pub const INITIATION_BYTES: usize = 148;
 pub const RESPONSE_BYTES: usize = 92;
 pub const COOKIE_BYTES: usize = 64;
@@ -152,6 +154,11 @@ impl<'a> NativeMessage<'a> {
         kind.check_length(bytes.len())?;
         let header = read_header(kind, bytes)?;
         Ok(Self { bytes, header })
+    }
+
+    /// Classify only the active range, using the window's existing limit.
+    pub fn parse_window(window: &'a PacketWindow<'_>) -> Result<Self, MessageError> {
+        Self::parse(window.as_bytes(), window.max_bytes())
     }
 
     pub const fn kind(&self) -> MessageKind {
