@@ -336,3 +336,148 @@ fn watchdog_retry_reaches_another_configured_port_without_changing_listener() {
     owner.stop(StopReason::Deadline).unwrap();
     assert_eq!(owner.sockets().usage().current(), 0);
 }
+
+mod supervised {
+    use super::{Mode, ReplaceError, StopReason, open, packet, peer, read};
+    use awg_proxy_rust::failover::watchdog::{Activity, Decision};
+    use awg_proxy_rust::runtime::fixed::Discarded;
+    use awg_proxy_rust::runtime::supervised::{Supervised, Update};
+    use awg_proxy_rust::transport::{Endpoint, Transmit};
+    use std::io::ErrorKind;
+    use std::time::{Duration, Instant};
+
+    const INIT: Activity = Activity {
+        initiation: true,
+        client_sent: true,
+        remote_replied: false,
+    };
+
+    fn unused(_: Decision) -> Option<Endpoint> {
+        panic!("no candidate selection expected")
+    }
+
+    #[test]
+    fn one_sample_per_interval_and_one_change_per_generation() {
+        let (client, local) = peer();
+        let (_old, first) = peer();
+        let (new, second) = peer();
+        let owner = open(local, first, Mode::Normal, 0).unwrap();
+        let epoch = owner.remote_epoch().unwrap();
+        let (listener, _) = owner.addresses().unwrap();
+        let start = Instant::now();
+        let at = |sec| start + Duration::from_secs(sec);
+        let mut service = Supervised::new(owner, 60, true, start).unwrap();
+        for (sec, update) in [
+            (0, Update::Early),
+            (5, Update::Hold),
+            (4, Update::Early),
+            (10, Update::Hold),
+        ] {
+            assert_eq!(service.observe(&epoch, at(sec), INIT, unused), Ok(update));
+        }
+        let retry = Decision::RetryPort {
+            reset_family: false,
+        };
+        assert_eq!(
+            service.observe(&epoch, at(15), INIT, |_| None),
+            Ok(Update::AwaitingCandidate(retry))
+        );
+        assert_eq!(
+            service.observe(&epoch, at(19), INIT, unused),
+            Ok(Update::Early)
+        );
+        assert_eq!(
+            service.observe(&epoch, at(20), INIT, |d| {
+                assert_eq!(d, retry);
+                Some(second)
+            }),
+            Ok(Update::Replaced(
+                retry,
+                Discarded {
+                    outbound: 0,
+                    inbound: 0
+                }
+            ))
+        );
+        assert_eq!(
+            service.observe(&epoch, at(25), INIT, unused),
+            Err(ReplaceError::Stale)
+        );
+        let current = service.adapter().remote_epoch().unwrap();
+        assert_eq!(
+            service.observe(&current, at(25), INIT, unused),
+            Ok(Update::Hold)
+        );
+        let (front, back) = service.adapter().addresses().unwrap();
+        assert_eq!(front, listener);
+        client.send_to(&packet(4, 64, 17), front).unwrap();
+        let limit = Instant::now() + Duration::from_secs(2);
+        while !matches!(
+            service.step().unwrap().io.outbound.transmit,
+            Transmit::Sent(_)
+        ) {
+            assert!(Instant::now() < limit);
+            std::thread::yield_now();
+        }
+        assert_eq!(read(&new, back).len(), 80);
+        service.stop(StopReason::Requested).unwrap();
+        assert_eq!(
+            service.observe(&current, at(30), INIT, unused),
+            Err(ReplaceError::Stopped)
+        );
+        assert!(service.step().is_none());
+        assert_eq!(service.adapter().sockets().usage().current(), 0);
+    }
+
+    #[test]
+    fn reply_after_bind_failure_cancels_retry_and_a_later_attempt_can_succeed() {
+        let (_client, local) = peer();
+        let (_old, first) = peer();
+        let (_new, second) = peer();
+        let owner = open(local, first, Mode::Reverse, 0).unwrap();
+        let before = owner.addresses().unwrap();
+        let epoch = owner.remote_epoch().unwrap();
+        let start = Instant::now();
+        let at = |sec| start + Duration::from_secs(sec);
+        let mut service = Supervised::new(owner, 5, false, start).unwrap();
+        let busy = Endpoint {
+            bind: second.peer,
+            ..second
+        };
+        assert_eq!(
+            service.observe(&epoch, at(5), INIT, |_| Some(busy)),
+            Err(ReplaceError::Transport(ErrorKind::AddrInUse))
+        );
+        assert_eq!(service.adapter().addresses().unwrap(), before);
+        let reply = Activity {
+            remote_replied: true,
+            ..Activity::default()
+        };
+        assert_eq!(
+            service.observe(&epoch, at(10), reply, unused),
+            Ok(Update::Hold)
+        );
+        assert_eq!(
+            service.observe(&epoch, at(500), Activity::default(), unused),
+            Ok(Update::Hold)
+        );
+        assert_eq!(
+            service.observe(&epoch, at(505), INIT, |_| Some(busy)),
+            Err(ReplaceError::Transport(ErrorKind::AddrInUse))
+        );
+        assert!(matches!(
+            service.observe(&epoch, at(510), Activity::default(), |_| Some(second)),
+            Ok(Update::Replaced(Decision::Reconnect, _))
+        ));
+        assert_eq!(service.adapter().sockets().usage().current(), 2);
+    }
+
+    #[test]
+    fn stopped_owner_cannot_be_restarted_with_a_fresh_watchdog() {
+        let (_client, local) = peer();
+        let (_old, first) = peer();
+        let mut owner = open(local, first, Mode::Normal, 0).unwrap();
+        owner.stop(StopReason::Requested).unwrap();
+        assert!(Supervised::new(owner, 60, true, Instant::now()).is_none());
+    }
+}

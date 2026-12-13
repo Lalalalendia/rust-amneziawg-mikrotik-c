@@ -152,6 +152,25 @@ impl FixedAdapter {
         })
     }
 
+    pub(super) fn active_mode(&self) -> Option<Mode> {
+        self.live.as_ref().map(|live| {
+            if live.normal {
+                Mode::Normal
+            } else {
+                Mode::Reverse
+            }
+        })
+    }
+
+    pub(super) fn check_remote(&self, observed: &RemoteEpoch) -> Result<(), ReplaceError> {
+        let live = self.live.as_ref().ok_or(ReplaceError::Stopped)?;
+        if Arc::ptr_eq(&observed.0, &live.remote.0) {
+            Ok(())
+        } else {
+            Err(ReplaceError::Stale)
+        }
+    }
+
     /// Take a ticket before starting DNS or another asynchronous observation.
     pub fn remote_epoch(&self) -> Option<RemoteEpoch> {
         self.live.as_ref().map(|live| live.remote.clone())
@@ -164,10 +183,8 @@ impl FixedAdapter {
         observed: &RemoteEpoch,
         next: Endpoint,
     ) -> Result<Discarded, ReplaceError> {
+        self.check_remote(observed)?;
         let live = self.live.as_mut().ok_or(ReplaceError::Stopped)?;
-        if !Arc::ptr_eq(&observed.0, &live.remote.0) {
-            return Err(ReplaceError::Stale);
-        }
         self.sockets.reserve(1).map_err(ReplaceError::Accounting)?;
         let result = live.udp.replace_remote(next);
         self.sockets.release(1).map_err(ReplaceError::Accounting)?;
