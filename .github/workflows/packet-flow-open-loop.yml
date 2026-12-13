@@ -8,6 +8,8 @@ on:
       - 'examples/loopback_owner.rs'
       - 'examples/loopback_relay.rs'
       - 'examples/loopback_batch.rs'
+      - 'tools/native_udp_driver.py'
+      - 'tests/reference/native_udp_load.c'
   workflow_dispatch:
 permissions:
   contents: read
@@ -39,6 +41,10 @@ jobs:
           make -C reference build CC=musl-gcc VERSION=299ed4f8 BUILD_DIR="$PWD/results"
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo +1.100.1 build --release --locked --target x86_64-unknown-linux-musl --example loopback_owner --example loopback_relay --example loopback_batch
           cargo +1.100.1 test --locked --example loopback_batch
+          musl-gcc -static -O2 -Wall -Wextra -Werror -std=c11 tests/reference/native_udp_load.c -o /tmp/native_udp_load
+          python3 tools/native_udp_driver.py /tmp/native_udp_load
+          sha256sum /tmp/native_udp_load > results/native-checksum
+          echo native-paced-sendto-batched-receive > results/load-generator
           sha256sum results/awg-proxy target/x86_64-unknown-linux-musl/release/examples/loopback_owner target/x86_64-unknown-linux-musl/release/examples/loopback_relay target/x86_64-unknown-linux-musl/release/examples/loopback_batch > results/checksums
           uname -smr > results/host
           lscpu >> results/host
@@ -52,7 +58,8 @@ jobs:
           timeout 600 python3 -u tools/packet_flow_open_loop.py --reference results/awg-proxy \
             --rust target/x86_64-unknown-linux-musl/release/examples/loopback_owner \
             --relay target/x86_64-unknown-linux-musl/release/examples/loopback_relay --wait \
-            --batch target/x86_64-unknown-linux-musl/release/examples/loopback_batch 2>results/driver | tee results/samples.csv
+            --batch target/x86_64-unknown-linux-musl/release/examples/loopback_batch \
+            --native-driver /tmp/native_udp_load 2>results/driver | tee results/samples.csv
           python3 - <<'PY'
           import csv
           rows = list(csv.DictReader(open('results/samples.csv')))
