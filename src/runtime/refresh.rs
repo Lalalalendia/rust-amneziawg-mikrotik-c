@@ -27,6 +27,9 @@ pub enum RefreshStatus {
     LookupFailed(LookupError),
     HandoffFailed(ReplaceError),
     Replaced(Discarded),
+    ProfileProbing,
+    ProfileExpired,
+    ProfileReplaced(Discarded),
 }
 
 pub(super) struct Refresh {

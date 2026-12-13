@@ -14,6 +14,7 @@ use crate::failover::watchdog::{Activity, Decision, Watchdog};
 use crate::transport::Endpoint;
 
 pub mod driver;
+mod profile_trial;
 
 const INTERVAL: Duration = Duration::from_secs(5);
 
@@ -22,6 +23,7 @@ pub enum Update {
     Early,
     Hold,
     AwaitingCandidate(Decision),
+    Probing(Decision),
     Replaced(Decision, Discarded),
 }
 
@@ -31,6 +33,8 @@ pub struct Supervised {
     last: Instant,
     pending: Option<Decision>,
     refresh: Option<Refresh>,
+    verify_profiles: bool,
+    profile_trial: Option<profile_trial::Trial>,
 }
 
 impl Supervised {
@@ -91,6 +95,8 @@ impl Supervised {
             last: now,
             pending: None,
             refresh: None,
+            verify_profiles: false,
+            profile_trial: None,
         })
     }
 
@@ -105,6 +111,7 @@ impl Supervised {
     }
 
     fn cancel_probe(&mut self) -> Result<(), ComponentError> {
+        self.cancel_profile_trial()?;
         if let Some(refresh) = &mut self.refresh {
             refresh.cancel_probe(&mut self.adapter)?;
         }
@@ -134,6 +141,9 @@ impl Supervised {
         now: Instant,
         choose: impl FnOnce(Candidates) -> Option<Endpoint>,
     ) -> (RefreshStatus, Option<Poll>) {
+        if let Err(error) = self.cancel_profile_trial() {
+            return (RefreshStatus::HandoffFailed(ReplaceError::Accounting(error)), None);
+        }
         let status = match &mut self.refresh {
             None => RefreshStatus::Disabled,
             Some(_) if self.pending.is_some() => RefreshStatus::Idle,
@@ -152,6 +162,9 @@ impl Supervised {
         choose: impl FnOnce(Candidates) -> Option<RouteChoice>,
         approve: impl FnMut(SocketAddr, &[u8]) -> bool,
     ) -> (RefreshStatus, Option<Poll>) {
+        if let Err(error) = self.cancel_profile_trial() {
+            return (RefreshStatus::HandoffFailed(ReplaceError::Accounting(error)), None);
+        }
         let (status, poll) = match &mut self.refresh {
             None => (RefreshStatus::Disabled, self.adapter.step()),
             Some(_) if self.pending.is_some() => (RefreshStatus::Idle, self.adapter.step()),
@@ -185,7 +198,10 @@ impl Supervised {
         }
         self.last = now;
         if sample.remote_replied {
+            self.cancel_profile_trial().map_err(ReplaceError::Accounting)?;
             self.pending = None;
+        } else if let Some(trial) = &self.profile_trial {
+            return Ok(Update::Probing(Decision::SwitchProfile(trial.stage)));
         }
         let decision = self.pending.unwrap_or_else(|| self.watchdog.propose(sample));
         if !matches!(
@@ -202,6 +218,10 @@ impl Supervised {
         let Some(endpoint) = choose(decision) else {
             return Ok(Update::AwaitingCandidate(decision));
         };
+        if let (true, Decision::SwitchProfile(stage)) = (self.verify_profiles, decision) {
+            self.begin_profile_trial(observed.clone(), stage, endpoint, now)?;
+            return Ok(Update::Probing(decision));
+        }
         let discarded = self.apply_handoff(observed, decision, endpoint)?;
         self.pending = None;
         Ok(Update::Replaced(decision, discarded))

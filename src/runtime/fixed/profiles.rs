@@ -65,14 +65,18 @@ impl ProfileBank {
         })
     }
 
-    fn take(&mut self, stage: usize) -> Result<WireProfile, ProfileSwitchError> {
+    pub(super) fn candidate(&self, stage: usize) -> Option<&WireProfile> {
+        self.inactive.get(stage)?.as_ref()
+    }
+
+    pub(super) fn take(&mut self, stage: usize) -> Result<WireProfile, ProfileSwitchError> {
         self.inactive
             .get_mut(stage)
             .and_then(Option::take)
             .ok_or(ProfileSwitchError::UnsupportedStage)
     }
 
-    fn commit(&mut self, stage: usize, old: WireProfile) {
+    pub(super) fn commit(&mut self, stage: usize, old: WireProfile) {
         self.inactive[self.active] = Some(old);
         self.active = stage;
     }
