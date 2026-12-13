@@ -1,4 +1,4 @@
-//! Single-owner watchdog integration for a fixed profile. The caller supplies
+//! Single-owner watchdog integration for admitted fixed profiles. The caller supplies
 //! observations and approved candidates. This code never learns a peer from UDP.
 
 use std::net::SocketAddr;
@@ -12,6 +12,8 @@ use crate::config::general::GeneralConfig;
 use crate::dns::{Candidates, LookupError};
 use crate::failover::watchdog::{Activity, Decision, Watchdog};
 use crate::transport::Endpoint;
+
+pub mod driver;
 
 const INTERVAL: Duration = Duration::from_secs(5);
 
@@ -39,13 +41,50 @@ impl Supervised {
         multiple_ports: bool,
         now: Instant,
     ) -> Option<Self> {
-        let watchdog = Watchdog::new(
-            adapter.active_mode()?,
-            1,
+        if adapter.profile_count()? != 1 {
+            return None;
+        }
+        Self::new_for_profiles(adapter, timeout_seconds, 0, multiple_ports, now)
+    }
+
+    /// Explicit opt-in for a pre-admitted normal-mode fallback chain.
+    pub fn new_fallback(
+        adapter: FixedAdapter,
+        timeout_seconds: u32,
+        fallback_seconds: u32,
+        multiple_ports: bool,
+        now: Instant,
+    ) -> Option<Self> {
+        if adapter.profile_count()? < 2 {
+            return None;
+        }
+        Self::new_for_profiles(
+            adapter,
             timeout_seconds,
-            0,
+            fallback_seconds,
+            multiple_ports,
+            now,
+        )
+    }
+
+    fn new_for_profiles(
+        adapter: FixedAdapter,
+        timeout_seconds: u32,
+        fallback_seconds: u32,
+        multiple_ports: bool,
+        now: Instant,
+    ) -> Option<Self> {
+        let mut watchdog = Watchdog::new(
+            adapter.active_mode()?,
+            adapter.profile_count()?,
+            timeout_seconds,
+            fallback_seconds,
             multiple_ports,
         )?;
+        let active = u8::try_from(adapter.active_profile()?).ok()?;
+        if !watchdog.confirm_profile(active) {
+            return None;
+        }
         Some(Self {
             adapter,
             watchdog,
@@ -148,8 +187,13 @@ impl Supervised {
         if sample.remote_replied {
             self.pending = None;
         }
-        let decision = self.pending.unwrap_or_else(|| self.watchdog.tick(sample));
-        if !matches!(decision, Decision::Reconnect | Decision::RetryPort { .. }) {
+        let decision = self
+            .pending
+            .unwrap_or_else(|| self.watchdog.propose(sample));
+        if !matches!(
+            decision,
+            Decision::Reconnect | Decision::RetryPort { .. } | Decision::SwitchProfile(_)
+        ) {
             return Ok(Update::Hold);
         }
         self.cancel_probe().map_err(ReplaceError::Accounting)?;
@@ -160,9 +204,29 @@ impl Supervised {
         let Some(endpoint) = choose(decision) else {
             return Ok(Update::AwaitingCandidate(decision));
         };
-        let discarded = self.adapter.replace_remote(observed, endpoint)?;
+        let discarded = self.apply_handoff(observed, decision, endpoint)?;
         self.pending = None;
         Ok(Update::Replaced(decision, discarded))
+    }
+
+    fn apply_handoff(
+        &mut self,
+        observed: &RemoteEpoch,
+        decision: Decision,
+        endpoint: Endpoint,
+    ) -> Result<Discarded, ReplaceError> {
+        if let Decision::SwitchProfile(stage) = decision {
+            let discarded = self
+                .adapter
+                .switch_profile(observed, usize::from(stage), endpoint)
+                .map_err(|error| error.into_replace())?;
+            if !self.watchdog.confirm_profile(stage) {
+                return Err(ReplaceError::Accounting(ComponentError::InvalidTransition));
+            }
+            Ok(discarded)
+        } else {
+            self.adapter.replace_remote(observed, endpoint)
+        }
     }
 
     pub fn stop(&mut self, reason: StopReason) -> Result<(), ComponentError> {

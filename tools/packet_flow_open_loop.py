@@ -265,6 +265,8 @@ def measure(binary, backend, cpus, direction, size, rate, identity=False, native
             params["AWG_TEST_BATCH_WAIT"] = "1"
         if backend == "mapped_batch_wait":
             params["AWG_TEST_BATCH_MAP"] = "1"
+        if backend == "inplace_batch_wait":
+            params["AWG_TEST_BATCH_INPLACE"] = "1"
         if backend != "c":
             cmd.extend(str(a[1]) for a in (front, client.getsockname(), server.getsockname()))
         proc = subprocess.Popen(
@@ -301,7 +303,10 @@ def main():
     parser.add_argument("--native-driver", type=Path, help="use native paced sender and batched receiver")
     parser.add_argument("--mapped-batch", action="store_true", help="compare real codec in batch wait mode")
     parser.add_argument("--fixed-headers", action="store_true", help="use H1-H4 100/200/300/400 in mapped comparison")
+    parser.add_argument("--inplace-batch", action="store_true", help="compare checked in-place transport with copying batch")
     args = parser.parse_args()
+    if args.inplace_batch and not args.mapped_batch:
+        parser.error("--inplace-batch requires --mapped-batch")
     if args.mapped_batch and (not args.batch or not args.native_driver):
         parser.error("--mapped-batch requires --batch and --native-driver")
     if args.fixed_headers and not args.mapped_batch:
@@ -328,6 +333,8 @@ def main():
     if args.mapped_batch:
         owners = [("c", args.reference), ("rust", args.rust),
                   ("wait", args.rust), ("mapped_batch_wait", args.batch)]
+        if args.inplace_batch:
+            owners.append(("inplace_batch_wait", args.batch))
         identity = not args.fixed_headers
         if identity:
             owners.append(("batch_wait", args.batch))

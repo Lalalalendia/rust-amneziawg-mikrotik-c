@@ -1,3 +1,4 @@
+mod driver;
 mod lab;
 
 use std::io::ErrorKind;

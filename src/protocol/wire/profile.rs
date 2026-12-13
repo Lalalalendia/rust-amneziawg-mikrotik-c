@@ -103,6 +103,13 @@ impl WireProfile {
         })
     }
 
+    /// Conservative subset: a transport frame changes only its type word.
+    pub(super) fn fixed_transport_word(&self) -> Option<u32> {
+        let header = self.headers[3];
+        (self.padding[3] == 0 && self.key.is_none() && !self.trailers && header.low == header.high)
+            .then_some(header.low)
+    }
+
     pub(super) fn crypt(
         &self,
         prefix: &[u8],
