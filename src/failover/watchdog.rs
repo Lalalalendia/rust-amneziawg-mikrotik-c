@@ -86,6 +86,25 @@ impl Watchdog {
         self.hops = 0;
     }
 
+    /// Evaluate an interval without committing a proposed profile change.
+    /// The caller retains the proposal until a socket/codec handoff succeeds
+    /// or a reply cancels it. Existing standalone tick semantics are unchanged.
+    pub(crate) fn propose(&mut self, sample: Activity) -> Decision {
+        let active = self.current;
+        let decision = self.tick(sample);
+        self.current = active;
+        decision
+    }
+
+    pub(crate) fn confirm_profile(&mut self, stage: u8) -> bool {
+        if stage >= self.stages || self.stopped {
+            return false;
+        }
+        self.current = stage;
+        self.reset_remote();
+        true
+    }
+
     /// Switch at most once per sample. A profile switch starts a new silence
     /// interval, so it cannot also trigger a second reconnect on the same tick.
     pub fn tick(&mut self, sample: Activity) -> Decision {

@@ -3,6 +3,7 @@
 pub mod driver;
 pub mod family;
 pub(super) mod probe;
+pub mod profiles;
 
 use std::io::{self, ErrorKind};
 use std::net::SocketAddr;
@@ -63,6 +64,7 @@ struct Live {
     remote: RemoteEpoch,
     udp: UdpBridge,
     profile: WireProfile,
+    alternatives: Option<Box<profiles::ProfileBank>>,
     normal: bool,
     scratch: Zeroizing<[u8; 1501]>,
     udp_window: usize,
@@ -79,7 +81,6 @@ pub struct FixedAdapter {
 fn select(profiles: &ProfileSet<'_>, mode: Mode) -> Result<WireProfile, StartError> {
     let keys = profiles.keys();
     if mode == Mode::Server
-        || profiles.summary().profile_count != 1
         || profiles.primary().junk_count != 0
         || profiles.templates().values.iter().any(Option::is_some)
         || *keys.server.as_bytes() == [0; 32]
@@ -145,7 +146,19 @@ impl FixedAdapter {
         profiles: &ProfileSet<'_>,
         mode: Mode,
     ) -> Result<Self, StartError> {
+        if profiles.summary().profile_count != 1 {
+            return Err(StartError::UnsupportedProfile);
+        }
         let profile = select(profiles, mode)?;
+        Self::bind_selected(pair, profile, mode, None)
+    }
+
+    fn bind_selected(
+        pair: FixedPair,
+        profile: WireProfile,
+        mode: Mode,
+        alternatives: Option<Box<profiles::ProfileBank>>,
+    ) -> Result<Self, StartError> {
         if pair.limits.max_payload > 1500 {
             return Err(StartError::Transport(ErrorKind::InvalidInput));
         }
@@ -162,6 +175,7 @@ impl FixedAdapter {
                 remote: RemoteEpoch(Arc::new(())),
                 udp,
                 profile,
+                alternatives,
                 normal: mode == Mode::Normal,
                 scratch: Zeroizing::new([0; 1501]),
                 udp_window: pair.udp_window,

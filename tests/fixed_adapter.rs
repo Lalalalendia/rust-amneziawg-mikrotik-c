@@ -29,6 +29,8 @@ fn peer() -> (UdpSocket, Endpoint) {
 mod driver;
 #[path = "fixed_adapter/family.rs"]
 mod family;
+#[path = "fixed_adapter/profiles.rs"]
+mod profile_handoff;
 
 fn settings(junk: u8) -> BTreeMap<String, String> {
     let mut values = BTreeMap::new();
