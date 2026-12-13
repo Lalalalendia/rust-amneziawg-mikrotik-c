@@ -4,6 +4,7 @@
  */
 #include "proxy.c"
 #include <assert.h>
+#include <stdio.h>
 
 static proxy_t fixture;
 static pthread_barrier_t selected, replaced;

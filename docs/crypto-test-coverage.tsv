@@ -1,0 +1,47 @@
+c_test	coverage	rust_test	boundary
+test_decode_valid	mapped	tests/base64_vectors.rs::decode_valid	Named generic primitive test mapping.
+test_decode_padding	mapped	tests/base64_vectors.rs::decode_padding	Named generic primitive test mapping.
+test_decode_invalid	mapped	tests/base64_vectors.rs::decode_invalid	Named generic primitive test mapping.
+test_blake2s_256_empty	mapped	tests/hash_vectors.rs::blake2s_256_empty	Named generic primitive test mapping.
+test_blake2s_256_abc	mapped	tests/hash_vectors.rs::blake2s_256_abc	Named generic primitive test mapping.
+test_blake2s_256_long	mapped	tests/hash_vectors.rs::blake2s_256_long	Named generic primitive test mapping.
+test_blake2s_256_exact_block	mapped	tests/hash_vectors.rs::blake2s_256_exact_block	Named generic primitive test mapping.
+test_blake2s_256_two_blocks	mapped	tests/hash_vectors.rs::blake2s_256_two_blocks	Named generic primitive test mapping.
+test_blake2s_128_keyed	mapped	tests/hash_vectors.rs::blake2s_128_keyed	Named generic primitive test mapping.
+test_blake2s_128_keyed_empty	mapped	tests/hash_vectors.rs::blake2s_128_keyed_empty	Named generic primitive test mapping.
+test_blake2s_128_keyed_long	mapped	tests/hash_vectors.rs::blake2s_128_keyed_long	Named generic primitive test mapping.
+test_compute_mac1_key	deferred	-	Protocol integration acceptance.
+test_recompute_mac1	deferred	-	Protocol integration acceptance.
+test_blake2s_incremental	mapped	tests/hash_vectors.rs::blake2s_incremental	Named generic primitive test mapping.
+test_rfc8439_block	mapped	tests/stream_vectors.rs::rfc8439_block	Named generic primitive test mapping.
+test_rfc8439_encrypt	mapped	tests/stream_vectors.rs::rfc8439_encrypt	Named generic primitive test mapping.
+test_xor_is_keystream_from_zero	mapped	tests/stream_vectors.rs::xor_is_keystream_from_zero	Named generic primitive test mapping.
+test_block_matches_keystream_head	mapped	tests/stream_vectors.rs::block_matches_keystream_head	Named generic primitive test mapping.
+test_roundtrip_all_lengths	mapped	tests/stream_vectors.rs::roundtrip_all_lengths	Named generic primitive test mapping.
+test_nonce_separation	mapped	tests/stream_vectors.rs::nonce_separation	Named generic primitive test mapping.
+test_parse_static_bytes	partial	tests/cps_admission.rs::shared_reference_cases	Syntax, static byte count; exact bytes separately checked.
+test_parse_random	partial	tests/cps_admission.rs::shared_reference_cases	Syntax and output size, not direct segment-kind inspection.
+test_parse_timestamp	partial	tests/cps_admission.rs::shared_reference_cases	Syntax and size.
+test_parse_counter	partial	tests/cps_admission.rs::shared_reference_cases	Syntax and size.
+test_parse_random_chars	partial	tests/cps_admission.rs::shared_reference_cases	Syntax and size.
+test_parse_random_digits	partial	tests/cps_admission.rs::shared_reference_cases	Syntax and size.
+test_generate_random_chars	partial	tests/cps_model.rs::mixed_fields_respect_lengths_and_character_sets	Alphabet property, not generator state parity.
+test_generate_random_digits	partial	tests/cps_model.rs::mixed_fields_respect_lengths_and_character_sets	Digit property.
+test_parse_mixed_rc_rd	partial	tests/cps_model.rs::mixed_fields_respect_lengths_and_character_sets	Mixed fields and sizes.
+test_parse_rc_rd_invalid	partial	tests/cps_admission.rs::shared_reference_cases	Malformed lengths.
+test_parse_multi_segment	partial	tests/cps_admission.rs::shared_reference_cases	Aggregate sizes, not direct segment-kind inspection.
+test_parse_empty	partial	tests/cps_admission.rs::shared_reference_cases	Empty input rejection.
+test_parse_invalid	partial	tests/cps_admission.rs::shared_reference_cases	Malformed input rejection.
+test_generate_cps	partial	tests/cps_model.rs::empty_source_fields_and_raw_bytes	Synthetic byte and integer fields.
+test_parse_large_static	partial	tests/cps_admission.rs::shared_reference_cases	174-byte static size.
+test_parse_max_static	partial	tests/cps_model.rs::static_content_at_maximum_size	1500-byte limit.
+test_parse_overflow_static	partial	tests/cps_admission.rs::shared_reference_cases	Oversized static rejection.
+test_generate_large_static	partial	tests/cps_model.rs::large_static_content_preserves_each_byte	Exact repeated static bytes.
+test_parse_int_overflow	partial	tests/cps_admission.rs::shared_reference_cases	Oversized numeric rejection.
+test_parse_d_tags	partial	tests/cps_model.rs::empty_source_fields_and_raw_bytes	Empty-source fields; zero fill separately checked.
+test_randchars_letters_only	partial	tests/cps_model.rs::letters_and_digits_cover_their_complete_alphabets	Alphabet property.
+test_timestamp_big_endian	partial	tests/cps_model.rs::static_and_integer_fields_have_exact_byte_order	Explicit timestamp byte order, not wall-clock integration.
+test_random_from_caller_rng	partial	tests/cps_model.rs::entropy_is_taken_from_the_supplied_source	Synthetic callback replay only, not production RNG lifecycle.
+test_random_not_self_predicting	deferred	-	Reference-only; integration acceptance not demonstrated.
+test_randchars_cover_alphabet	partial	tests/cps_model.rs::letters_and_digits_cover_their_complete_alphabets	Deterministic full alphabet coverage.
+test_warp_quic_template	deferred	-	Reference-only; integration acceptance not demonstrated.

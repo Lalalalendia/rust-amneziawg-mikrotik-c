@@ -34,7 +34,10 @@ impl Batch {
         let mut data = [0x5a; LIMIT];
         for i in 0..self.count {
             data[..8].copy_from_slice(&(self.first + i as u64).to_le_bytes());
-            assert_eq!(endpoint.socket.send(&data[..self.bytes]).unwrap(), self.bytes);
+            assert_eq!(
+                endpoint.socket.send(&data[..self.bytes]).unwrap(),
+                self.bytes
+            );
         }
         endpoint.generation
     }
@@ -79,7 +82,11 @@ impl Owner {
                 }
             }
         });
-        Self { commands, replies, worker }
+        Self {
+            commands,
+            replies,
+            worker,
+        }
     }
 
     fn request(&self, command: Command) -> u64 {
@@ -142,7 +149,11 @@ impl Model {
 fn batch(first: u64, count: usize, bytes: usize) -> Batch {
     assert!((1..=32).contains(&count));
     assert!((8..=LIMIT).contains(&bytes));
-    Batch { first, count, bytes }
+    Batch {
+        first,
+        count,
+        bytes,
+    }
 }
 
 fn verify_replacement(name: &str) {
