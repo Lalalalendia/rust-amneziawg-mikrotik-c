@@ -1,8 +1,10 @@
-//! One make-before-break fallback trial, sharing the existing DNS probe.
+//! One make-before-break recovery trial, sharing the existing DNS probe.
+
+use std::time::Duration;
 
 use super::super::fixed::probe::{Probe, Verdict};
 use super::{
-    Candidates, ComponentError, Decision, Endpoint, FixedAdapter, Instant, Poll, ProfileTrial,
+    Candidates, ComponentError, Decision, Endpoint, FixedAdapter, Instant, Poll, RecoveryTrial,
     RefreshStatus, RemoteEpoch, ReplaceError, RouteChoice, SocketAddr, Supervised,
 };
 
@@ -34,14 +36,52 @@ impl Supervised {
         endpoint: Endpoint,
         now: Instant,
     ) -> Result<(), ReplaceError> {
-        let probe =
-            Probe::open_profile(&mut self.adapter, epoch, usize::from(stage), endpoint, now)?;
-        self.profile_trial = Some(ProfileTrial { stage, probe });
+        let choice = RouteChoice {
+            preferred: endpoint,
+            alternate: None,
+        };
+        self.begin_recovery_trial(
+            epoch,
+            Decision::SwitchProfile(stage),
+            choice,
+            now,
+            Duration::from_millis(250),
+        )
+    }
+
+    pub(super) fn begin_recovery_trial(
+        &mut self,
+        epoch: RemoteEpoch,
+        decision: Decision,
+        choice: RouteChoice,
+        now: Instant,
+        delay: Duration,
+    ) -> Result<(), ReplaceError> {
+        let probe = if let Decision::SwitchProfile(stage) = decision {
+            Probe::open_profile(
+                &mut self.adapter,
+                epoch,
+                usize::from(stage),
+                choice,
+                now,
+                delay,
+            )?
+        } else {
+            Probe::open(
+                &mut self.adapter,
+                epoch,
+                choice,
+                now,
+                Duration::from_secs(15),
+                delay,
+            )?
+        };
+        self.recovery_trial = Some(RecoveryTrial { decision, probe });
         Ok(())
     }
 
-    pub(super) fn cancel_profile_trial(&mut self) -> Result<(), ComponentError> {
-        if let Some(trial) = self.profile_trial.take() {
+    pub(super) fn cancel_recovery_trial(&mut self) -> Result<(), ComponentError> {
+        if let Some(trial) = self.recovery_trial.take() {
             trial.probe.cancel(&mut self.adapter)?;
         }
         Ok(())
@@ -57,50 +97,67 @@ impl Supervised {
         Some(Decision::SwitchProfile(next))
     }
 
-    fn advance_profile(
+    fn advance_trial(
         &mut self,
         now: Instant,
-        mut approve: impl FnMut(u8, SocketAddr, &[u8]) -> bool,
+        approve_route: &mut impl FnMut(SocketAddr, &[u8]) -> bool,
+        mut approve_profile: impl FnMut(u8, SocketAddr, &[u8]) -> bool,
     ) -> Option<(RefreshStatus, Option<Poll>)> {
-        let mut trial = self.profile_trial.take()?;
-        let stage = trial.stage;
-        let verdict = trial.probe.check(&self.adapter, now, &mut |peer, native| {
-            approve(stage, peer, native)
-        });
+        let mut trial = self.recovery_trial.take()?;
+        let decision = trial.decision;
+        let verdict = trial
+            .probe
+            .check(&self.adapter, now, &mut |peer, native| match decision {
+                Decision::SwitchProfile(stage) => approve_profile(stage, peer, native),
+                _ => approve_route(peer, native),
+            });
         if matches!(verdict, Ok(Verdict::Pending)) {
             let poll = trial.probe.forward(&mut self.adapter, now);
-            self.profile_trial = Some(trial);
-            return Some((RefreshStatus::ProfileProbing, poll));
+            self.recovery_trial = Some(trial);
+            let status = if matches!(decision, Decision::SwitchProfile(_)) {
+                RefreshStatus::ProfileProbing
+            } else {
+                RefreshStatus::RecoveryProbing
+            };
+            return Some((status, poll));
         }
         self.last = now;
         let status = self
-            .finish_profile(trial, verdict)
+            .finish_trial(trial, verdict)
             .unwrap_or_else(RefreshStatus::HandoffFailed);
         Some((status, self.adapter.step()))
     }
 
-    fn finish_profile(
+    fn finish_trial(
         &mut self,
-        trial: ProfileTrial,
+        trial: RecoveryTrial,
         verdict: Result<Verdict, ReplaceError>,
     ) -> Result<RefreshStatus, ReplaceError> {
+        let decision = trial.decision;
         if matches!(verdict, Ok(Verdict::Approved)) {
             let discarded = trial.probe.install(&mut self.adapter)?;
-            if !self.watchdog.confirm_profile(trial.stage) {
-                return Err(ReplaceError::Accounting(ComponentError::InvalidTransition));
-            }
             self.pending = None;
-            return Ok(RefreshStatus::ProfileReplaced(discarded));
+            if let Decision::SwitchProfile(stage) = decision {
+                if !self.watchdog.confirm_profile(stage) {
+                    return Err(ReplaceError::Accounting(ComponentError::InvalidTransition));
+                }
+                return Ok(RefreshStatus::ProfileReplaced(discarded));
+            }
+            self.watchdog.reset_remote();
+            return Ok(RefreshStatus::RecoveryReplaced(discarded));
         }
         trial
             .probe
             .cancel(&mut self.adapter)
             .map_err(ReplaceError::Accounting)?;
         verdict?;
-        // A silent/declined candidate is never committed. Try the next
-        // inactive stage only on a later complete observation.
-        self.pending = self.next_profile(trial.stage);
-        Ok(RefreshStatus::ProfileExpired)
+        if let Decision::SwitchProfile(stage) = decision {
+            self.pending = self.next_profile(stage);
+            Ok(RefreshStatus::ProfileExpired)
+        } else {
+            self.pending = Some(decision);
+            Ok(RefreshStatus::RecoveryExpired)
+        }
     }
 
     /// Drive either one candidate-profile probe or the existing DNS path.
@@ -111,10 +168,10 @@ impl Supervised {
         &mut self,
         now: Instant,
         choose_dns: impl FnOnce(Candidates) -> Option<RouteChoice>,
-        approve_dns: impl FnMut(SocketAddr, &[u8]) -> bool,
+        mut approve_dns: impl FnMut(SocketAddr, &[u8]) -> bool,
         approve_profile: impl FnMut(u8, SocketAddr, &[u8]) -> bool,
     ) -> (RefreshStatus, Option<Poll>) {
-        if let Some(result) = self.advance_profile(now, approve_profile) {
+        if let Some(result) = self.advance_trial(now, &mut approve_dns, approve_profile) {
             result
         } else {
             self.step_with_verified_dns(now, choose_dns, approve_dns)

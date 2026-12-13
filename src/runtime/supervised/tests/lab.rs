@@ -39,7 +39,11 @@ pub(super) fn endpoint(socket: &UdpSocket) -> Endpoint {
     }
 }
 
-fn adapter(local: Endpoint, remote: Endpoint) -> (FixedAdapter, GeneralConfig) {
+fn adapter(
+    local: Endpoint,
+    remote: Endpoint,
+    fallback_port: Option<u16>,
+) -> (FixedAdapter, GeneralConfig) {
     let mut values = BTreeMap::from([
         ("AWG_LISTEN".into(), ":51820".into()),
         (
@@ -57,6 +61,18 @@ fn adapter(local: Endpoint, remote: Endpoint) -> (FixedAdapter, GeneralConfig) {
     ]);
     for i in 1..=4 {
         values.insert(format!("AWG_H{i}"), (100 + i).to_string());
+    }
+    if let Some(port) = fallback_port {
+        values.insert(
+            "AWG_REMOTE".into(),
+            format!("change.example:{},{}", remote.peer.port(), port),
+        );
+        values.insert("AWG_RANDOM_TRAILERS".into(), "0".into());
+        for i in 1..=4 {
+            values.insert(format!("AWG_S{i}"), "0".into());
+            values.insert(format!("AWG_FB_H{i}"), (200 + i).to_string());
+            values.insert(format!("AWG_FB_S{i}"), "0".into());
+        }
     }
     let input = ConfigInput::new(&values);
     let config = GeneralConfig::parse(&input).unwrap();
@@ -79,10 +95,12 @@ fn adapter(local: Endpoint, remote: Endpoint) -> (FixedAdapter, GeneralConfig) {
         },
         udp_window: 500,
     };
-    (
-        FixedAdapter::bind(pair, &profiles, Mode::Normal).unwrap(),
-        config,
-    )
+    let owner = if fallback_port.is_some() {
+        FixedAdapter::bind_fallback(pair, &profiles).unwrap()
+    } else {
+        FixedAdapter::bind(pair, &profiles, Mode::Normal).unwrap()
+    };
+    (owner, config)
 }
 
 pub(super) struct Lab {
@@ -99,14 +117,33 @@ pub(super) struct Lab {
 impl Lab {
     pub fn new() -> Self {
         let (old, v4, v6) = sockets();
+        Self::build(old, v4, v6, None)
+    }
+
+    /// Keep a distinct original port while both alternatives share the
+    /// configured backup port. Holding the reserved socket prevents reuse.
+    pub(super) fn with_fallback() -> Self {
+        let (reserved, v4, v6) = sockets();
+        let old = UdpSocket::bind("127.0.0.2:0").unwrap();
+        let backup_port = v4.local_addr().unwrap().port();
+        assert_ne!(old.local_addr().unwrap().port(), backup_port);
+        drop(reserved);
+        Self::build(old, v4, v6, Some(backup_port))
+    }
+
+    fn build(old: UdpSocket, v4: UdpSocket, v6: UdpSocket, fallback_port: Option<u16>) -> Self {
         let client = UdpSocket::bind("127.0.0.1:0").unwrap();
         for socket in [&client, &old, &v4, &v6] {
             socket.set_read_timeout(Some(TIMEOUT)).unwrap();
         }
-        let (owner, config) = adapter(endpoint(&client), endpoint(&old));
+        let (owner, config) = adapter(endpoint(&client), endpoint(&old), fallback_port);
         let (front, back) = owner.addresses().unwrap();
         let now = Instant::now();
-        let mut service = Supervised::new(owner, 5, false, now).unwrap();
+        let mut service = if fallback_port.is_some() {
+            Supervised::new_verified_fallback(owner, 60, 5, true, now).unwrap()
+        } else {
+            Supervised::new(owner, 5, false, now).unwrap()
+        };
         assert!(service.enable_dns(&config, TIMEOUT, now).unwrap());
         let addresses = [endpoint(&v4).peer, endpoint(&v6).peer];
         let worker = Resolver::with_lookup(move |query| query.select(addresses)).unwrap();

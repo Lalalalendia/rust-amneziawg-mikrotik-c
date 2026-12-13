@@ -1,8 +1,10 @@
 //! Asynchronous recovery lookup using the existing periodic resolver.
 
+use crate::config::general::Mode;
+
 use super::{
     Activity, Candidates, Decision, Endpoint, INTERVAL, Instant, LookupError, Poll, RefreshStatus,
-    RemoteEpoch, ReplaceError, RouteChoice, SocketAddr, Supervised, Update,
+    RemoteEpoch, ReplaceError, ResolvedHandoff, RouteChoice, SocketAddr, Supervised, Update,
 };
 
 impl Supervised {
@@ -62,7 +64,7 @@ impl Supervised {
     fn advance_lookup(
         &mut self,
         now: Instant,
-        choose: impl FnOnce(Decision, Candidates) -> Option<Endpoint>,
+        choose: impl FnOnce(Decision, Candidates) -> Option<ResolvedHandoff>,
     ) -> Option<RefreshStatus> {
         let result = self.refresh.as_mut()?.poll_recovery(&self.adapter, now)?;
         if let Err(status) = result {
@@ -77,12 +79,23 @@ impl Supervised {
             return Some(RefreshStatus::HandoffFailed(ReplaceError::Stale));
         }
         let candidates = answer.candidates;
-        let endpoint = choose(answer.decision, candidates).filter(|next| {
-            (candidates.v4 == Some(next.peer) || candidates.v6 == Some(next.peer))
-                && next.bind.is_ipv4() == next.peer.is_ipv4()
-        });
-        let Some(endpoint) = endpoint else {
-            return Some(RefreshStatus::RecoveryDeclined);
+        let endpoint = match choose(answer.decision, candidates) {
+            Some(ResolvedHandoff::Direct(next))
+                if (candidates.v4 == Some(next.peer) || candidates.v6 == Some(next.peer))
+                    && next.bind.is_ipv4() == next.peer.is_ipv4() =>
+            {
+                next
+            }
+            Some(ResolvedHandoff::Verified(choice)) => {
+                return Some(self.start_resolved_trial(
+                    now,
+                    answer.epoch,
+                    answer.decision,
+                    candidates,
+                    choice,
+                ));
+            }
+            _ => return Some(RefreshStatus::RecoveryDeclined),
         };
         Some(
             match self.complete_handoff(&answer.epoch, now, answer.decision, endpoint) {
@@ -94,6 +107,35 @@ impl Supervised {
         )
     }
 
+    fn start_resolved_trial(
+        &mut self,
+        now: Instant,
+        epoch: RemoteEpoch,
+        decision: Decision,
+        answer: Candidates,
+        choice: RouteChoice,
+    ) -> RefreshStatus {
+        let compatible = |next: Endpoint| next.bind.is_ipv4() == next.peer.is_ipv4();
+        if self.adapter.active_mode() != Some(Mode::Normal)
+            || !choice.listed(answer)
+            || !compatible(choice.preferred)
+            || !choice.alternate.is_none_or(compatible)
+        {
+            return RefreshStatus::RecoveryDeclined;
+        }
+        let Some(refresh) = &self.refresh else {
+            return RefreshStatus::RecoveryDeclined;
+        };
+        let delay = refresh.recovery_delay();
+        match self.begin_recovery_trial(epoch, decision, choice, now, delay) {
+            Ok(()) if matches!(decision, Decision::SwitchProfile(_)) => {
+                RefreshStatus::ProfileProbing
+            }
+            Ok(()) => RefreshStatus::RecoveryProbing,
+            Err(error) => RefreshStatus::HandoffFailed(error),
+        }
+    }
+
     /// Poll the shared resolver first, otherwise use the existing verified
     /// profile/DNS path. The endpoint selector must independently authorize
     /// the exact returned address. The result is not proof of peer liveness.
@@ -101,6 +143,27 @@ impl Supervised {
         &mut self,
         now: Instant,
         choose_recovery: impl FnOnce(Decision, Candidates) -> Option<Endpoint>,
+        choose_dns: impl FnOnce(Candidates) -> Option<RouteChoice>,
+        approve_dns: impl FnMut(SocketAddr, &[u8]) -> bool,
+        approve_profile: impl FnMut(u8, SocketAddr, &[u8]) -> bool,
+    ) -> (RefreshStatus, Option<Poll>) {
+        self.step_with_resolved_handoff(
+            now,
+            |decision, answer| choose_recovery(decision, answer).map(ResolvedHandoff::Direct),
+            choose_dns,
+            approve_dns,
+            approve_profile,
+        )
+    }
+
+    /// A verified choice retains the active pair while the preferred family
+    /// and then its authorized alternate are tested using one spare socket.
+    /// The DNS approval callback also authorizes unchanged-codec recovery
+    /// replies; profile changes use the separate profile approval callback.
+    pub fn step_with_resolved_handoff(
+        &mut self,
+        now: Instant,
+        choose_recovery: impl FnOnce(Decision, Candidates) -> Option<ResolvedHandoff>,
         choose_dns: impl FnOnce(Candidates) -> Option<RouteChoice>,
         approve_dns: impl FnMut(SocketAddr, &[u8]) -> bool,
         approve_profile: impl FnMut(u8, SocketAddr, &[u8]) -> bool,

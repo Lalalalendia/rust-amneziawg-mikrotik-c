@@ -31,14 +31,23 @@ pub enum RefreshStatus {
     ProfileExpired,
     ProfileReplaced(Discarded),
     RecoveryResolving,
+    RecoveryProbing,
+    RecoveryExpired,
     RecoveryLookupFailed(LookupError),
     RecoveryDeclined,
     RecoveryReplaced(Discarded),
 }
 
-/// A separately authorized candidate-profile trial shares the same probe.
-pub(super) struct ProfileTrial {
-    pub(super) stage: u8,
+/// A resolved endpoint may use the legacy local handoff or a verified trial.
+#[derive(Clone, Copy)]
+pub enum ResolvedHandoff {
+    Direct(Endpoint),
+    Verified(RouteChoice),
+}
+
+/// Both unchanged-codec and profile trials own the same spare reservation.
+pub(super) struct RecoveryTrial {
+    pub(super) decision: Decision,
     pub(super) probe: Box<Probe>,
 }
 
@@ -115,6 +124,10 @@ impl Refresh {
         self.recovery = None;
         self.change = DnsChange::default();
         self.last = now;
+    }
+
+    pub(super) fn recovery_delay(&self) -> Duration {
+        self.delay
     }
 
     pub(super) fn recovery_pending(&self) -> bool {

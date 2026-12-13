@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use super::component::ComponentError;
 use super::fixed::{Discarded, FixedAdapter, Poll, RemoteEpoch, ReplaceError};
 use super::lifecycle::StopReason;
-use super::refresh::{ProfileTrial, Refresh, RefreshStatus, RouteChoice};
+pub use super::refresh::ResolvedHandoff;
+use super::refresh::{RecoveryTrial, Refresh, RefreshStatus, RouteChoice};
 use crate::config::general::GeneralConfig;
 use crate::dns::{Candidates, LookupError};
 use crate::failover::watchdog::{Activity, Decision, Watchdog};
@@ -38,7 +39,7 @@ pub struct Supervised {
     pending: Option<Decision>,
     refresh: Option<Refresh>,
     verify_profiles: bool,
-    profile_trial: Option<ProfileTrial>,
+    recovery_trial: Option<RecoveryTrial>,
 }
 
 impl Supervised {
@@ -100,7 +101,7 @@ impl Supervised {
             pending: None,
             refresh: None,
             verify_profiles: false,
-            profile_trial: None,
+            recovery_trial: None,
         })
     }
 
@@ -116,7 +117,7 @@ impl Supervised {
     }
 
     fn cancel_probe(&mut self) -> Result<(), ComponentError> {
-        self.cancel_profile_trial()?;
+        self.cancel_recovery_trial()?;
         if let Some(refresh) = &mut self.refresh {
             refresh.cancel_probe(&mut self.adapter)?;
         }
@@ -146,7 +147,7 @@ impl Supervised {
         now: Instant,
         choose: impl FnOnce(Candidates) -> Option<Endpoint>,
     ) -> (RefreshStatus, Option<Poll>) {
-        if let Err(error) = self.cancel_profile_trial() {
+        if let Err(error) = self.cancel_recovery_trial() {
             return (
                 RefreshStatus::HandoffFailed(ReplaceError::Accounting(error)),
                 None,
@@ -171,7 +172,7 @@ impl Supervised {
         choose: impl FnOnce(Candidates) -> Option<RouteChoice>,
         approve: impl FnMut(SocketAddr, &[u8]) -> bool,
     ) -> (RefreshStatus, Option<Poll>) {
-        if let Err(error) = self.cancel_profile_trial() {
+        if let Err(error) = self.cancel_recovery_trial() {
             return (
                 RefreshStatus::HandoffFailed(ReplaceError::Accounting(error)),
                 None,
@@ -212,11 +213,11 @@ impl Supervised {
         self.last = now;
         if sample.remote_replied {
             self.cancel_recovery_lookup(now);
-            self.cancel_profile_trial()
+            self.cancel_recovery_trial()
                 .map_err(ReplaceError::Accounting)?;
             self.pending = None;
-        } else if let Some(trial) = &self.profile_trial {
-            return Ok(Update::Probing(Decision::SwitchProfile(trial.stage)));
+        } else if let Some(trial) = &self.recovery_trial {
+            return Ok(Update::Probing(trial.decision));
         }
         let decision = self
             .pending

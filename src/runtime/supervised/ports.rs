@@ -3,7 +3,9 @@
 use std::net::SocketAddr;
 
 use super::driver::ControlPolicy;
-use super::{Activity, Candidates, Decision, Endpoint, Instant, RemoteEpoch, RouteChoice};
+use super::{
+    Activity, Candidates, Decision, Endpoint, Instant, RemoteEpoch, ResolvedHandoff, RouteChoice,
+};
 use crate::config::endpoint::{Host, RemoteEndpoint};
 use crate::failover::pick_port;
 
@@ -163,5 +165,26 @@ where
         self.base
             .choose_resolved_recovery(decision, answer)
             .filter(|next| permitted(self.remote, next.peer))
+    }
+
+    fn choose_resolved_handoff(
+        &self,
+        decision: Decision,
+        answer: Candidates,
+    ) -> Option<ResolvedHandoff> {
+        if !self.resolve_dns {
+            return None;
+        }
+        self.base
+            .choose_resolved_handoff(decision, answer)
+            .filter(|choice| match choice {
+                ResolvedHandoff::Direct(next) => permitted(self.remote, next.peer),
+                ResolvedHandoff::Verified(route) => {
+                    permitted(self.remote, route.preferred.peer)
+                        && route
+                            .alternate
+                            .is_none_or(|next| permitted(self.remote, next.peer))
+                }
+            })
     }
 }

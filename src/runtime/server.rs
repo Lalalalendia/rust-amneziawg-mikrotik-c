@@ -130,8 +130,7 @@ impl ServerCore {
         udp_window: usize,
         now: Instant,
     ) -> Result<Prepared<'native, 'wire>, ServerError> {
-        let message =
-            NativeMessage::parse(native, 1500).map_err(|_| FrameError::InvalidNative)?;
+        let message = NativeMessage::parse(native, 1500).map_err(|_| FrameError::InvalidNative)?;
         let route = self.sessions.preview_delivery(&message, target, now)?;
         let result = self.convert(route, native, output, udp_window)?;
         let delivery = self.sessions.plan_approved_delivery(message, target, now)?;

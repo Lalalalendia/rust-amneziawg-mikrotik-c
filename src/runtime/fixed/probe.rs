@@ -126,8 +126,9 @@ impl Probe {
         adapter: &mut FixedAdapter,
         epoch: RemoteEpoch,
         stage: usize,
-        endpoint: Endpoint,
+        choice: RouteChoice,
         now: Instant,
+        delay: Duration,
     ) -> Result<Box<Self>, ReplaceError> {
         adapter.check_remote(&epoch)?;
         let live = adapter.live.as_ref().ok_or(ReplaceError::Stopped)?;
@@ -140,18 +141,7 @@ impl Probe {
         {
             return Err(ReplaceError::Accounting(ComponentError::InvalidTransition));
         }
-        let choice = RouteChoice {
-            preferred: endpoint,
-            alternate: None,
-        };
-        let mut probe = Self::open(
-            adapter,
-            epoch,
-            choice,
-            now,
-            WINDOW,
-            Duration::from_millis(250),
-        )?;
+        let mut probe = Self::open(adapter, epoch, choice, now, WINDOW, delay)?;
         probe.stage = Some(stage);
         Ok(probe)
     }
