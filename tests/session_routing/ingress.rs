@@ -162,11 +162,7 @@ fn invalid_receiver_peer_and_profile_do_not_change_route() {
     for source in [Route { peer: 2, ..a }, Route { profile: 1, ..a }] {
         assert_eq!(
             table
-                .plan_approved_ingress(
-                    message(&data),
-                    Target::Transport { binding, source },
-                    now,
-                )
+                .plan_approved_ingress(message(&data), Target::Transport { binding, source }, now,)
                 .err(),
             Some(SessionError::Ownership)
         );
