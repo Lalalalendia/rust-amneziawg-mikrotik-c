@@ -43,6 +43,8 @@ jobs:
           cargo +1.100.1 test --locked --example loopback_batch
           musl-gcc -static -O2 -Wall -Wextra -Werror -std=c11 tests/reference/native_udp_load.c -o /tmp/native_udp_load
           python3 tools/native_udp_driver.py /tmp/native_udp_load
+          python3 tools/native_udp_driver.py /tmp/native_udp_load --calibrate | tee results/direct-udp.csv
+          test "$(wc -l <results/direct-udp.csv)" = 5
           sha256sum /tmp/native_udp_load > results/native-checksum
           echo native-paced-sendto-batched-receive > results/load-generator
           sha256sum results/awg-proxy target/x86_64-unknown-linux-musl/release/examples/loopback_owner target/x86_64-unknown-linux-musl/release/examples/loopback_relay target/x86_64-unknown-linux-musl/release/examples/loopback_batch > results/checksums
