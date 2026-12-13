@@ -8,7 +8,6 @@ use crate::config::general::Mode;
 use crate::config::input::ConfigInput;
 use crate::config::profile_set::{ProfileAdmission, ProfileSet};
 use crate::config::validation::JunkBudget;
-use crate::crypto::hash::{blake2s128_mac, blake2s256_parts};
 use crate::protocol::wire::WireProfile;
 
 pub(super) const TTL: Duration = Duration::from_secs(60);
@@ -64,16 +63,24 @@ pub(super) fn client(peer: u8, profile: u8) -> WireProfile {
 }
 
 pub(super) fn handshake(kind: u32, sender: u32, receiver: u32, public: u8) -> Vec<u8> {
-    let (length, offset) = if kind == 1 { (148, 116) } else { (92, 60) };
+    let length = if kind == 1 { 148 } else { 92 };
     let mut native = vec![0x5a; length];
     native[..4].copy_from_slice(&kind.to_le_bytes());
     native[4..8].copy_from_slice(&sender.to_le_bytes());
     if kind == 2 {
         native[8..12].copy_from_slice(&receiver.to_le_bytes());
     }
-    let key = blake2s256_parts(&[b"mac1----", &[public; 32]]);
-    let mac = blake2s128_mac(&key, &native[..offset]);
-    native[offset..offset + 16].copy_from_slice(&mac);
+    // Integration fixtures use the existing public codec API; independent
+    // MAC1 vectors and recipient verification remain in the protocol tests.
+    let mut config = values();
+    config.insert("AWG_SERVER_PUB".into(), STANDARD.encode([public; 32]));
+    config.insert("AWG_CLIENT_PUB".into(), STANDARD.encode([9; 32]));
+    let profiles = profiles(&config, Mode::Normal);
+    let send = WireProfile::new(&profiles, Mode::Normal, 0).unwrap();
+    let receive = WireProfile::new(&profiles, Mode::Reverse, 0).unwrap();
+    let wire = encode(&send, &native);
+    let result = receive.decode(&wire, &mut native).unwrap();
+    assert_eq!(result.length, length);
     native
 }
 

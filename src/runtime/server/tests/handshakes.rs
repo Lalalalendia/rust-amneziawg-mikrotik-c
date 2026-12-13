@@ -9,7 +9,13 @@ fn arm(core: &mut ServerCore, source: Route, sender: u32, now: Instant) -> Pendi
     let native = handshake(1, sender, 0, source.peer + 2);
     let mut output = [0; 1500];
     let prepared = core
-        .prepare_delivery(&native, Target::Initiate(source.peer), &mut output, 1500, now)
+        .prepare_delivery(
+            &native,
+            Target::Initiate(source.peer),
+            &mut output,
+            1500,
+            now,
+        )
         .unwrap();
     assert!(core.resolve_delivery(&prepared, now).unwrap().0 == source);
     let token = core.confirm_initiation_sent(&prepared, now).unwrap();
@@ -137,7 +143,10 @@ fn wrong_peer_profile_receiver_and_existing_indices_preserve_pending() {
             ..a
         },
     ] {
-        let wire = encode(&client(wrong.peer, wrong.profile), &handshake(2, 11, 500, 1));
+        let wire = encode(
+            &client(wrong.peer, wrong.profile),
+            &handshake(2, 11, 500, 1),
+        );
         assert_eq!(
             server
                 .receive(wrong, &wire, &mut output, now, |_, _| {
@@ -206,5 +215,9 @@ fn superseded_and_restarted_pending_tokens_never_reacquire_a_route() {
         Some(ServerError::Session(SessionError::Stale))
     );
     admit(&mut server, 12, a, now + Duration::from_secs(1));
-    assert!(server.capture_pending(0, 500, now + Duration::from_secs(1)).is_none());
+    assert!(
+        server
+            .capture_pending(0, 500, now + Duration::from_secs(1))
+            .is_none()
+    );
 }

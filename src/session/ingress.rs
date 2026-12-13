@@ -19,8 +19,14 @@ pub struct Binding {
 #[derive(Clone, Copy)]
 pub enum Target {
     Initiation(Route),
-    Transport { binding: Binding, source: Route },
-    Handshake { pending: PendingToken, source: Route },
+    Transport {
+        binding: Binding,
+        source: Route,
+    },
+    Handshake {
+        pending: PendingToken,
+        source: Route,
+    },
 }
 
 /// Borrowed decoded packet and the generation that admitted it. It is not
