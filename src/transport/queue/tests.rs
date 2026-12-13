@@ -130,3 +130,148 @@ fn discard_clears_payload_and_accounting_without_losing_storage() {
         assert_eq!(sent.transmit, Transmit::Sent(3));
     }
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Tag {
+    peer: u8,
+    generation: u64,
+}
+
+const VACANT: Tag = Tag {
+    peer: 0,
+    generation: 0,
+};
+
+fn tagged_queue() -> Queue<Tag> {
+    Queue::with_tag(
+        Limits {
+            slots: 2,
+            max_payload: 4,
+            max_age: Duration::from_secs(1),
+        },
+        VACANT,
+    )
+    .unwrap()
+}
+
+fn tagged(data: &[u8], tag: Tag) -> impl FnOnce(&mut [u8]) -> io::Result<(usize, Tag)> + '_ {
+    move |slot| fill(data)(slot).map(|size| (size, tag))
+}
+
+fn blocked(_: &[u8], _: Tag) -> io::Result<usize> {
+    Err(ErrorKind::WouldBlock.into())
+}
+
+#[test]
+fn retry_retains_exact_bytes_and_route_metadata_across_queue_wraparound() {
+    let now = Instant::now();
+    let mut q = tagged_queue();
+    let first = Tag {
+        peer: 1,
+        generation: 10,
+    };
+    let second = Tag {
+        peer: 2,
+        generation: 20,
+    };
+    for _ in 0..500 {
+        q.poll_tagged(now, tagged(b"abcd", first), blocked);
+        let full = q.poll_tagged(now, tagged(b"ef", second), |bytes, tag| {
+            assert_eq!((bytes, tag), (b"abcd".as_slice(), first));
+            Err(ErrorKind::Interrupted.into())
+        });
+        assert_eq!((full.pending, full.pending_bytes), (2, 6));
+        let sent = q.poll_tagged(
+            now,
+            |_| panic!("full queue must not read"),
+            |bytes, tag| {
+                assert_eq!((bytes, tag), (b"abcd".as_slice(), first));
+                Ok(bytes.len())
+            },
+        );
+        assert_eq!(sent.receive, Receive::Backpressure);
+        assert_eq!(sent.transmit, Transmit::Sent(4));
+        let next = q.poll_tagged(
+            now,
+            |_| Err(ErrorKind::WouldBlock.into()),
+            |bytes, tag| {
+                assert_eq!((bytes, tag), (b"ef".as_slice(), second));
+                Ok(bytes.len())
+            },
+        );
+        assert_eq!((next.pending, next.pending_bytes), (0, 0));
+        assert!(q.entries.iter().all(|entry| entry.tag == VACANT));
+    }
+}
+
+#[test]
+fn stale_route_is_retired_without_sending_or_relabeling_the_next_client() {
+    let now = Instant::now();
+    let mut q = tagged_queue();
+    let old = Tag {
+        peer: 1,
+        generation: 10,
+    };
+    let other = Tag {
+        peer: 2,
+        generation: 20,
+    };
+    q.poll_tagged(now, tagged(b"old", old), blocked);
+    let mut sent = 0;
+    let rejected = q.poll_tagged(now, tagged(b"new", other), |_, tag| {
+        assert_eq!(tag, old);
+        // Model the routing owner's revalidation after the first peer moves.
+        let current = Tag {
+            peer: 1,
+            generation: 11,
+        };
+        if tag != current {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
+        sent += 1;
+        Ok(3)
+    });
+    assert_eq!(
+        rejected.transmit,
+        Transmit::Failed(ErrorKind::PermissionDenied)
+    );
+    assert_eq!(sent, 0);
+    assert_eq!((rejected.pending, rejected.pending_bytes), (1, 3));
+    let delivered = q.poll_tagged(
+        now,
+        |_| Err(ErrorKind::WouldBlock.into()),
+        |bytes, tag| {
+            assert_eq!((bytes, tag), (b"new".as_slice(), other));
+            sent += 1;
+            Ok(bytes.len())
+        },
+    );
+    assert_eq!(sent, 1);
+    assert_eq!(delivered.transmit, Transmit::Sent(3));
+    assert!(q.entries.iter().all(|entry| entry.tag == VACANT));
+}
+
+#[test]
+fn expiry_and_discard_clear_metadata_and_payload_without_reallocation() {
+    let now = Instant::now();
+    let mut q = tagged_queue();
+    let tag = Tag {
+        peer: 1,
+        generation: 1,
+    };
+    let slab = q.slab.as_ptr();
+    let entries = q.entries.as_ptr();
+    for _ in 0..64 {
+        q.poll_tagged(now, tagged(b"old", tag), blocked);
+        let expired = q.poll_tagged(now + Duration::from_secs(1), tagged(b"new", tag), |_, _| {
+            panic!("expired route must not reach send")
+        });
+        assert_eq!(expired.transmit, Transmit::Expired(3));
+        assert_eq!(expired.pending, 1);
+        assert_eq!(q.discard(), 1);
+        assert!(q.entries.iter().all(|entry| entry.tag == VACANT));
+        assert!(q.slab.iter().all(|byte| *byte == 0));
+        assert_eq!(q.slab.as_ptr(), slab);
+        assert_eq!(q.entries.as_ptr(), entries);
+    }
+}
