@@ -81,6 +81,8 @@ static void output(const uint8_t *bitmap, size_t planned) {
     require(fwrite(bitmap, 1, planned, stdout) == planned && !fflush(stdout), "result output");
 }
 
+#include "native_udp_grouped.h"
+
 static void send_load(int fd, struct sockaddr_in peer, uint32_t word, size_t size,
                       uint64_t planned, uint64_t rate, uint64_t start, uint8_t *seen) {
     uint8_t storage[CAP];
@@ -224,6 +226,8 @@ int main(int argc, char **argv) {
     require(seen != NULL, "bitmap allocation");
     if (!strcmp(argv[1], "send"))
         send_load(fd, peer, (uint32_t)word, (size_t)size, planned, rate, start, seen);
+    else if (!strcmp(argv[1], "send-gso8"))
+        send_grouped_load(fd, peer, (uint32_t)word, (size_t)size, planned, rate, start, seen);
     else if (!strcmp(argv[1], "receive"))
         receive_load(fd, peer, (uint32_t)word, (size_t)size, planned, rate, start, seen);
     else require(0, "unknown mode");
