@@ -1,5 +1,6 @@
 //! A fixed pair of pre-authorized endpoints. No discovery, roaming or routing.
 
+pub mod driver;
 pub mod family;
 pub(super) mod probe;
 
