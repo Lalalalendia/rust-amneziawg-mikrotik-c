@@ -80,7 +80,9 @@ def selftest(binary):
 
 def calibrate(binary):
     """Measure direct loopback without attributing driver limits to the adapter."""
-    cpus = sorted(os.sched_getaffinity(0))
+    from packet_flow_topology import choose_cpus
+
+    cpus = choose_cpus()
     if len(cpus) < 3:
         raise RuntimeError("three CPUs required for matched direct control")
     writer = csv.writer(sys.stdout, lineterminator="\n")
