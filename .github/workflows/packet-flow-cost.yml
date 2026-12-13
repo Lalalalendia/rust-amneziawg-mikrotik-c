@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   codec:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -18,31 +18,37 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          repository: timbrs/amneziawg-mikrotik-c
+          repository: Lalalalendia/amneziawg-mikrotik-c
           ref: 299ed4f8fea83c85a96f3096c50a36eda74a0e95
           path: frozen-c
           persist-credentials: false
+      - name: Install pinned toolchain and musl
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends musl-tools
+          rustup toolchain install 1.100.1 --profile minimal --target x86_64-unknown-linux-musl
       - name: Record environment
         run: |
           git rev-parse HEAD
           test "$(git -C frozen-c rev-parse HEAD)" = 299ed4f8fea83c85a96f3096c50a36eda74a0e95
           uname -a
           lscpu
-          rustc --version
-          cargo --version
-          cc --version
-      - run: cargo test --locked --example packet_flow_cost
+          rustc +1.100.1 -Vv
+          cargo +1.100.1 --version
+          musl-gcc --version
+          dpkg-query -W musl musl-dev
+      - run: cargo +1.100.1 test --locked --example packet_flow_cost
       - name: Build probes
         run: |
-          cargo build --release --locked --example packet_flow_cost
-          cc -O2 -flto -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -pthread \
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo +1.100.1 build --release --locked --target x86_64-unknown-linux-musl --example packet_flow_cost
+          musl-gcc -static -O2 -flto -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -pthread \
             -I frozen-c/src tests/reference/packet_flow_cost.c \
             frozen-c/src/{blake2s,chacha20,cps,transform,fastrand,base64,log}.c -o /tmp/c-packet-flow-cost
       - name: Record codec samples
         run: |
           CPU=$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')
           taskset -c "$CPU" /tmp/c-packet-flow-cost > packet-flow-c.csv
-          taskset -c "$CPU" target/release/examples/packet_flow_cost > packet-flow-rust.csv
+          taskset -c "$CPU" target/x86_64-unknown-linux-musl/release/examples/packet_flow_cost > packet-flow-rust.csv
           python3 - <<'PY'
           import csv
           import statistics
