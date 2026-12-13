@@ -1,7 +1,7 @@
 use awg_proxy_rust::metrics::accounting::{CounterValue, EventCounts, ResourceUsage, UsageError};
 use awg_proxy_rust::metrics::diagnostics::Event;
 
-const EVENTS: [Event; 7] = [
+const EVENTS: [Event; 8] = [
     Event::RuntimeUnavailable,
     Event::ConfigurationRejected,
     Event::ResourceLimit,
@@ -9,6 +9,7 @@ const EVENTS: [Event; 7] = [
     Event::ShutdownStarted,
     Event::ShutdownCompleted,
     Event::StorageReset,
+    Event::ComponentFailed,
 ];
 
 #[test]
