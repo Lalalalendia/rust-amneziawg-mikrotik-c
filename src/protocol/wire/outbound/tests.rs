@@ -1,4 +1,10 @@
-use super::*;
+use zeroize::Zeroizing;
+
+use super::super::profile::{FrameError, MAX_FRAME, WireProfile};
+use super::{COMBINED_PAD_MAX, DRAW_BYTES, draw_and_pad};
+use crate::config::number::NumberRange;
+use crate::crypto::entropy::EntropyUnavailable;
+use crate::protocol::native::MessageKind;
 
 fn range(low: u32, high: u32) -> NumberRange {
     NumberRange { low, high }
