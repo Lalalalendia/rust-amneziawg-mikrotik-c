@@ -1,0 +1,7 @@
+# M13B1 — classic Docker archive development probe
+
+Reference: C commit 299ed4f8fea83c85a96f3096c50a36eda74a0e95, scripts/mkdockertar-c.sh. The classic archive has a single executable layer, config, manifest, repositories and legacy layer metadata. The separate C Dockerfile includes an empty resolv.conf for its OCI route; this classic probe intentionally follows the classic script, which includes only awg-proxy. The reference release workflow identifies classic tarballs for RouterOS 7.20 LT and OCI for 7.21+. This is a reference compatibility claim, not independent verification on RouterOS.
+
+The generator uses canonical JSON, fixed tar metadata and gzip timestamp, and binds exact binary, config, layer and archive hashes. AMD64, ARM64, ARMv7 and ARMv5 metadata are generated from the existing target matrix. ELF class/machine validation cannot distinguish ARMv5 from ARMv7; CI also records readelf attributes. Four offline controls test layout, exact bytes, identity and rejection. The separate optional workflow builds development executables and attempts a local Docker load, checking OS, architecture and entrypoint. It never runs the image, uploads the image, publishes to a registry or changes a router. Only evidence files are uploaded. Classic archive compatibility on Docker does not establish RouterOS compatibility.
+
+M13B remains open: OCI layout, independent archive inspection, physical RouterOS import, and actual service behavior are still required. No runtime or external product dependencies change.
