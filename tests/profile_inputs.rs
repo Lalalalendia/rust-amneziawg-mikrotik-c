@@ -72,7 +72,13 @@ fn inactive_stage_and_gap_are_errors() {
 
 #[test]
 fn active_stage_requires_all_mandatory_fields() {
-    for field in ["AWG_FB_S1", "AWG_FB_S2", "AWG_FB_H2", "AWG_FB_H3", "AWG_FB_H4"] {
+    for field in [
+        "AWG_FB_S1",
+        "AWG_FB_S2",
+        "AWG_FB_H2",
+        "AWG_FB_H3",
+        "AWG_FB_H4",
+    ] {
         let mut values = snapshot(&[]);
         add_stage(&mut values, "AWG_FB");
         values.remove(field);
@@ -86,7 +92,10 @@ fn active_stage_requires_all_mandatory_fields() {
 fn primary_templates_are_captured_not_executed() {
     let values = snapshot(&[("AWG_I1", "template-marker"), ("AWG_I3", "")]);
     let templates = TemplateInputs::primary(&ConfigInput::new(&values));
-    assert_eq!(templates.values, [Some("template-marker"), None, None, None, None]);
+    assert_eq!(
+        templates.values,
+        [Some("template-marker"), None, None, None, None]
+    );
     assert!(!format!("{templates:?}").contains("template-marker"));
 }
 

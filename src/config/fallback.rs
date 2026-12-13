@@ -20,21 +20,39 @@ const FIELDS: [StageFields; 3] = [
         padding: ["AWG_FB_S1", "AWG_FB_S2", "AWG_FB_S3", "AWG_FB_S4"],
         header_protection: "AWG_FB_HP",
         trailers: "AWG_FB_RANDOM_TRAILERS",
-        templates: ["AWG_FB_I1", "AWG_FB_I2", "AWG_FB_I3", "AWG_FB_I4", "AWG_FB_I5"],
+        templates: [
+            "AWG_FB_I1",
+            "AWG_FB_I2",
+            "AWG_FB_I3",
+            "AWG_FB_I4",
+            "AWG_FB_I5",
+        ],
     },
     StageFields {
         headers: ["AWG_FB2_H1", "AWG_FB2_H2", "AWG_FB2_H3", "AWG_FB2_H4"],
         padding: ["AWG_FB2_S1", "AWG_FB2_S2", "AWG_FB2_S3", "AWG_FB2_S4"],
         header_protection: "AWG_FB2_HP",
         trailers: "AWG_FB2_RANDOM_TRAILERS",
-        templates: ["AWG_FB2_I1", "AWG_FB2_I2", "AWG_FB2_I3", "AWG_FB2_I4", "AWG_FB2_I5"],
+        templates: [
+            "AWG_FB2_I1",
+            "AWG_FB2_I2",
+            "AWG_FB2_I3",
+            "AWG_FB2_I4",
+            "AWG_FB2_I5",
+        ],
     },
     StageFields {
         headers: ["AWG_FB3_H1", "AWG_FB3_H2", "AWG_FB3_H3", "AWG_FB3_H4"],
         padding: ["AWG_FB3_S1", "AWG_FB3_S2", "AWG_FB3_S3", "AWG_FB3_S4"],
         header_protection: "AWG_FB3_HP",
         trailers: "AWG_FB3_RANDOM_TRAILERS",
-        templates: ["AWG_FB3_I1", "AWG_FB3_I2", "AWG_FB3_I3", "AWG_FB3_I4", "AWG_FB3_I5"],
+        templates: [
+            "AWG_FB3_I1",
+            "AWG_FB3_I2",
+            "AWG_FB3_I3",
+            "AWG_FB3_I4",
+            "AWG_FB3_I5",
+        ],
     },
 ];
 
@@ -67,7 +85,10 @@ fn required_integer(input: &ConfigInput<'_>, field: &'static str) -> Result<i32,
     signed(field, input.required(field)?)
 }
 
-fn required_range(input: &ConfigInput<'_>, field: &'static str) -> Result<NumberRange, ConfigError> {
+fn required_range(
+    input: &ConfigInput<'_>,
+    field: &'static str,
+) -> Result<NumberRange, ConfigError> {
     range(field, input.required(field)?)
 }
 

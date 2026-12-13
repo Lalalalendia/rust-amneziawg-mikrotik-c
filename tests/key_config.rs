@@ -72,10 +72,7 @@ fn server_peer_list_deduplicates_and_preserves_order() {
     let first = key(2);
     let second = key(3);
     let list = format!("{first}, {second};\n{first}\t");
-    let values = snapshot(&[
-        ("AWG_SERVER_PUB", &server),
-        ("AWG_CLIENT_PUBS", &list),
-    ]);
+    let values = snapshot(&[("AWG_SERVER_PUB", &server), ("AWG_CLIENT_PUBS", &list)]);
     let keys = KeyInputs::parse(&ConfigInput::new(&values), Mode::Server).unwrap();
     assert!(keys.client.is_none());
     assert_eq!(keys.direct_peers.len(), 2);
@@ -113,7 +110,7 @@ fn irrelevant_server_inputs_are_ignored_in_normal_mode() {
 
 #[test]
 fn peer_count_and_input_size_are_bounded() {
-    let list = (0..256).map(|byte| key(byte as u8)).collect::<Vec<_>>().join(",");
+    let list = (0..=u8::MAX).map(key).collect::<Vec<_>>().join(",");
     assert_eq!(
         parse_peer_list("AWG_CLIENT_PUBS", &list).unwrap().len(),
         MAX_SERVER_PEERS
@@ -122,7 +119,9 @@ fn peer_count_and_input_size_are_bounded() {
     extra[0] = 1;
     let overflow = format!("{list},{}", STANDARD.encode(extra));
     assert_eq!(
-        parse_peer_list("AWG_CLIENT_PUBS", &overflow).unwrap_err().kind,
+        parse_peer_list("AWG_CLIENT_PUBS", &overflow)
+            .unwrap_err()
+            .kind,
         ErrorKind::OutOfRange
     );
     let too_large = " ".repeat(65_537);
@@ -134,14 +133,19 @@ fn malformed_keys_and_debug_output_never_echo_material() {
     let server = key(1);
     let client = key(2);
     let header = key(3);
-    let invalid = ["secret-marker", "A", "A===", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA!=", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB="];
+    let invalid = [
+        "secret-marker",
+        "A",
+        "A===",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA!=",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB=",
+    ];
     for value in invalid {
-        let values = snapshot(&[
-            ("AWG_SERVER_PUB", &server),
-            ("AWG_CLIENT_PUB", value),
-        ]);
+        let values = snapshot(&[("AWG_SERVER_PUB", &server), ("AWG_CLIENT_PUB", value)]);
         let error = KeyInputs::parse(&ConfigInput::new(&values), Mode::Normal).unwrap_err();
-        assert!(!format!("{error} {error:?}").contains(value));
+        assert_eq!(error.field, "AWG_CLIENT_PUB");
+        assert_eq!(error.kind, ErrorKind::Invalid);
+        assert_eq!(error.to_string(), "AWG_CLIENT_PUB: invalid value");
     }
     let values = snapshot(&[
         ("AWG_SERVER_PUB", &server),

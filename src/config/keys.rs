@@ -2,7 +2,10 @@
 
 use std::fmt;
 
-use base64::{Engine as _, engine::general_purpose::{STANDARD, STANDARD_NO_PAD}};
+use base64::{
+    Engine as _,
+    engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
+};
 
 use super::error::{ConfigError, ErrorKind};
 use super::general::Mode;
@@ -65,10 +68,7 @@ fn header_key(input: &ConfigInput<'_>) -> Result<Option<Key32>, ConfigError> {
 }
 
 /// Bound work and storage while parsing a supplied peer list. File IO is separate.
-pub fn parse_peer_list(
-    field: &'static str,
-    value: &str,
-) -> Result<Vec<Key32>, ConfigError> {
+pub fn parse_peer_list(field: &'static str, value: &str) -> Result<Vec<Key32>, ConfigError> {
     let bounds = ConfigError::new(field, ErrorKind::OutOfRange);
     if value.len() > MAX_PEER_LIST_BYTES {
         return Err(bounds);
