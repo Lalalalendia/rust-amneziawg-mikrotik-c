@@ -99,6 +99,27 @@ impl WireProfile {
         fallback.ok_or(FrameError::UnknownFrame)
     }
 
+    /// Try the same length-preserving transport rewrite as decode. The
+    /// existing classifier decides the kind, including ambiguous shapes.
+    /// False or error leaves the bytes unchanged; never bypass the slow path.
+    pub fn try_decode_transport_in_place(&self, wire: &mut [u8]) -> Result<bool, FrameError> {
+        if self.fixed_transport_word().is_none() {
+            return Ok(false);
+        }
+        if wire.len() > MAX_FRAME {
+            return Err(FrameError::Size);
+        }
+        let candidate = self.identify(wire)?;
+        if candidate.kind != MessageKind::Transport
+            || candidate.start != 0
+            || candidate.length != wire.len()
+        {
+            return Ok(false);
+        }
+        wire[..4].copy_from_slice(&MessageKind::Transport.type_word().to_le_bytes());
+        Ok(true)
+    }
+
     /// Reject unrecognized shapes. The native peer is responsible for validation.
     pub fn decode(&self, wire: &[u8], output: &mut [u8]) -> Result<Conversion, FrameError> {
         if wire.len() > MAX_FRAME {
