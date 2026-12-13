@@ -2,6 +2,7 @@ mod driver;
 mod lab;
 mod ports;
 mod recovery_dns;
+mod recovery_families;
 mod resolved_driver;
 
 use std::io::ErrorKind;
