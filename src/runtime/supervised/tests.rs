@@ -1,5 +1,8 @@
 mod driver;
 mod lab;
+mod ports;
+mod recovery_dns;
+mod resolved_driver;
 
 use std::io::ErrorKind;
 use std::net::SocketAddr;

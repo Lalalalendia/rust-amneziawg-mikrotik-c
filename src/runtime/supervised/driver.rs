@@ -21,6 +21,30 @@ pub trait ControlPolicy {
     }
     fn activity(&self, now: Instant, current: &RemoteEpoch) -> Option<(RemoteEpoch, Activity)>;
     fn choose_recovery(&self, decision: Decision) -> Option<Endpoint>;
+
+    /// Optional context-aware selection. The address is the actual current
+    /// peer, not the previously proposed or locally bound socket address.
+    fn choose_recovery_from(&self, decision: Decision, _current: SocketAddr) -> Option<Endpoint> {
+        self.choose_recovery(decision)
+    }
+
+    /// Explicit opt-in; the original direct-candidate behavior is unchanged.
+    fn resolves_recovery(&self) -> bool {
+        false
+    }
+
+    fn recovery_port(&self, _decision: Decision, _current: SocketAddr) -> Option<u16> {
+        None
+    }
+
+    /// Independently authorize an exact returned endpoint. Default deny.
+    fn choose_resolved_recovery(
+        &self,
+        _decision: Decision,
+        _answer: Candidates,
+    ) -> Option<Endpoint> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -30,6 +54,7 @@ pub struct ControlCounts {
     pub missing_observations: u64,
     pub stale_observations: u64,
     pub failed_handoffs: u64,
+    pub recovery_lookup_failures: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -83,11 +108,26 @@ impl Turn {
             self.counts.missing_observations = self.counts.missing_observations.saturating_add(1);
             return Ok(());
         };
-        match service.observe(&epoch, now, sample, |decision| {
-            policy.choose_recovery(decision)
-        }) {
+        let peer = service
+            .adapter()
+            .remote_peer()
+            .ok_or(ComponentError::AdmissionClosed)?;
+        let update = if policy.resolves_recovery() {
+            service.observe_resolving(&epoch, now, sample, |decision, current| {
+                policy.recovery_port(decision, current)
+            })
+        } else {
+            service.observe(&epoch, now, sample, |decision| {
+                policy.choose_recovery_from(decision, peer)
+            })
+        };
+        match update {
             Ok(Update::Replaced(_, _)) => {
                 self.counts.recovery_handoffs = self.counts.recovery_handoffs.saturating_add(1);
+            }
+            Ok(Update::LookupFailed(_)) => {
+                self.counts.recovery_lookup_failures =
+                    self.counts.recovery_lookup_failures.saturating_add(1);
             }
             Ok(_) => {}
             Err(error) => self.failure(error)?,
@@ -101,19 +141,32 @@ impl Turn {
         now: Instant,
         policy: &impl ControlPolicy,
     ) -> Result<Poll, ComponentError> {
-        let (status, poll) = service.step_with_verified_recovery(
-            now,
-            |candidates| policy.choose_dns(candidates),
-            |peer, native| policy.approve_dns(peer, native),
-            |stage, peer, native| policy.approve_profile(stage, peer, native),
-        );
+        let resolves = policy.resolves_recovery();
+        let (status, poll) = if resolves {
+            // Observe a due old-route reply before consuming a queued lookup.
+            self.observe(service, now, policy)?;
+            service.step_with_resolved_recovery(
+                now,
+                |decision, candidates| policy.choose_resolved_recovery(decision, candidates),
+                |candidates| policy.choose_dns(candidates),
+                |peer, native| policy.approve_dns(peer, native),
+                |stage, peer, native| policy.approve_profile(stage, peer, native),
+            )
+        } else {
+            service.step_with_verified_recovery(
+                now,
+                |candidates| policy.choose_dns(candidates),
+                |peer, native| policy.approve_dns(peer, native),
+                |stage, peer, native| policy.approve_profile(stage, peer, native),
+            )
+        };
         let poll = poll.ok_or(ComponentError::AdmissionClosed)?;
         match status {
             RefreshStatus::Replaced(_) => {
                 self.last_check = now;
                 self.counts.dns_handoffs = self.counts.dns_handoffs.saturating_add(1);
             }
-            RefreshStatus::ProfileReplaced(_) => {
+            RefreshStatus::ProfileReplaced(_) | RefreshStatus::RecoveryReplaced(_) => {
                 self.last_check = now;
                 self.counts.recovery_handoffs = self.counts.recovery_handoffs.saturating_add(1);
             }
@@ -121,10 +174,21 @@ impl Turn {
                 self.last_check = now;
                 self.counts.failed_handoffs = self.counts.failed_handoffs.saturating_add(1);
             }
+            RefreshStatus::RecoveryLookupFailed(_) => {
+                self.last_check = now;
+                self.counts.recovery_lookup_failures =
+                    self.counts.recovery_lookup_failures.saturating_add(1);
+            }
+            RefreshStatus::RecoveryDeclined => {
+                self.last_check = now;
+                self.counts.failed_handoffs = self.counts.failed_handoffs.saturating_add(1);
+            }
             RefreshStatus::HandoffFailed(error) => self.failure(error)?,
             _ => {}
         }
-        self.observe(service, now, policy)?;
+        if !resolves {
+            self.observe(service, now, policy)?;
+        }
         Ok(poll)
     }
 
