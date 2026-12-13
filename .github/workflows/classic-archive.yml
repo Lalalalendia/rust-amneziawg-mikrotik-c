@@ -1,0 +1,63 @@
+name: Classic container archive probe
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/classic-archive.yml'
+      - 'tools/classic_archive.py'
+      - 'tools/test_classic_archive.py'
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-linux-musl
+          - aarch64-unknown-linux-musl
+          - armv7-unknown-linux-musleabihf
+          - armv5te-unknown-linux-musleabi
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --target "${{ matrix.target }}"
+      - name: Build and verify classic archive
+        env:
+          TARGET: "${{ matrix.target }}"
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tools -p 'test_classic_archive.py' -v
+          key="${TARGET^^}"
+          key="${key//-/_}"
+          export "CARGO_TARGET_${key}_LINKER=rust-lld"
+          cargo +1.100.1 build --locked --release --target "$TARGET" --bin awg-proxy
+          binary="target/$TARGET/release/awg-proxy"
+          mkdir -p classic-evidence
+          git rev-parse HEAD >classic-evidence/revision
+          readelf -h -l -d -A "$binary" >classic-evidence/elf.txt
+          if grep -Eq 'INTERP|NEEDED' classic-evidence/elf.txt; then exit 1; fi
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 tools/classic_archive.py --target "$TARGET" --binary "$binary" \
+            --epoch "$(git show -s --format=%ct HEAD)" \
+            --output "$tmp/image.tar.gz" --report classic-evidence/archive.json
+          docker load -i "$tmp/image.tar.gz" | tee classic-evidence/docker-load.txt
+          docker image inspect "awg-proxy-development:$TARGET" \
+            --format '{{.Os}} {{.Architecture}} {{json .Config.Entrypoint}}' \
+            | tee classic-evidence/docker-inspect.txt
+          expected=$(python3 -c 'import json; print(json.load(open("classic-evidence/archive.json"))["architecture"])')
+          grep -Fxq "linux $expected [\"/awg-proxy\"]" classic-evidence/docker-inspect.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: classic-report-${{ matrix.target }}
+          path: classic-evidence/
+          retention-days: 30
+          if-no-files-found: warn

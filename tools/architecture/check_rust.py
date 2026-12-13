@@ -27,6 +27,12 @@ def crate_inventory(root, policy):
         raise RuntimeError("Nonstandard library target requires reviewed inventory support")
     if any(b.get("path") != "src/main.rs" for b in data.get("bin", [])):
         raise RuntimeError("Nonstandard binary target requires reviewed inventory support")
+    # Explicit nonstandard targets can compile files outside the audited
+    # inventory. Require a reviewed inventory change before allowing them.
+    if any(data.get(kind) for kind in ("test", "bench", "example")):
+        raise RuntimeError("Explicit test/bench/example targets require reviewed inventory support")
+    if data["package"].get("build") not in (None, False, "build.rs"):
+        raise RuntimeError("Nonstandard build script requires reviewed inventory support")
     deps = {}
     local = set()
     for section in [data, *data.get("target", {}).values()]:
@@ -47,7 +53,16 @@ def inventory(root, crates):
         folder = info["folder"]
         paths = []
         for directory in ("src", "tests", "benches", "examples"):
-            paths.extend(sorted((folder / directory).rglob("*.rs")))
+            source_root = folder / directory
+            if source_root.is_symlink():
+                raise RuntimeError(f"symlinked Rust source root: {source_root}")
+            for entry in source_root.rglob("*"):
+                if entry.is_symlink():
+                    raise RuntimeError(f"symlinked source inventory entry: {entry}")
+                if entry.is_file() and entry.suffix == ".rs":
+                    paths.append(entry)
+        if (folder / "build.rs").is_symlink():
+            raise RuntimeError("symlinked build script")
         if (folder / "build.rs").is_file():
             paths.append(folder / "build.rs")
         for p in paths:
@@ -171,6 +186,13 @@ def measure(root, binary, policy):
         size = "test" if test else "production"
         limit("file-lines", key, count, limits[f"{size}_warn"], limits[f"{size}_max"])
         files[key] = {"lines": count, "kind": size, "public_api": facts["public_api"]}
+        # Production file identity must match the source inventory. The
+        # separate visitor includes inline test-only and conditional items.
+        if not test:
+            for finding in facts["source_boundaries"]:
+                kind, line = finding["kind"], finding["line"]
+                token = f"source-boundary:{key}:{line}:{kind}"
+                violations[token] = violations.get(token, 0) + 1
         if test:
             continue
         this_owner = owner(crate, module, policy)
