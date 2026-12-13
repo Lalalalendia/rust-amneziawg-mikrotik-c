@@ -204,7 +204,8 @@ impl Supervised {
         }
         self.last = now;
         if sample.remote_replied {
-            self.cancel_profile_trial().map_err(ReplaceError::Accounting)?;
+            self.cancel_profile_trial()
+                .map_err(ReplaceError::Accounting)?;
             self.pending = None;
         } else if let Some(trial) = &self.profile_trial {
             return Ok(Update::Probing(Decision::SwitchProfile(trial.stage)));

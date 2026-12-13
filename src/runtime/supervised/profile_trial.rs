@@ -16,8 +16,13 @@ impl Supervised {
         multiple_ports: bool,
         now: Instant,
     ) -> Option<Self> {
-        let mut service =
-            Self::new_fallback(adapter, timeout_seconds, fallback_seconds, multiple_ports, now)?;
+        let mut service = Self::new_fallback(
+            adapter,
+            timeout_seconds,
+            fallback_seconds,
+            multiple_ports,
+            now,
+        )?;
         service.verify_profiles = true;
         Some(service)
     }
@@ -29,7 +34,8 @@ impl Supervised {
         endpoint: Endpoint,
         now: Instant,
     ) -> Result<(), ReplaceError> {
-        let probe = Probe::open_profile(&mut self.adapter, epoch, usize::from(stage), endpoint, now)?;
+        let probe =
+            Probe::open_profile(&mut self.adapter, epoch, usize::from(stage), endpoint, now)?;
         self.profile_trial = Some(ProfileTrial { stage, probe });
         Ok(())
     }
@@ -67,7 +73,9 @@ impl Supervised {
             return Some((RefreshStatus::ProfileProbing, poll));
         }
         self.last = now;
-        let status = self.finish_profile(trial, verdict).unwrap_or_else(RefreshStatus::HandoffFailed);
+        let status = self
+            .finish_profile(trial, verdict)
+            .unwrap_or_else(RefreshStatus::HandoffFailed);
         Some((status, self.adapter.step()))
     }
 

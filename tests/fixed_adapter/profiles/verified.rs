@@ -10,11 +10,9 @@ use std::net::{SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
 fn open(local: Endpoint, remote: Endpoint, now: Instant) -> Supervised {
-    let owner = FixedAdapter::bind_fallback(
-        pair(local, remote),
-        &profiles(&chain(2), Mode::Normal),
-    )
-    .unwrap();
+    let owner =
+        FixedAdapter::bind_fallback(pair(local, remote), &profiles(&chain(2), Mode::Normal))
+            .unwrap();
     Supervised::new_verified_fallback(owner, 60, 5, false, now).unwrap()
 }
 
@@ -23,8 +21,7 @@ fn step(
     now: Instant,
     approve: impl FnMut(u8, SocketAddr, &[u8]) -> bool,
 ) -> RefreshStatus {
-    let (status, poll) =
-        service.step_with_verified_recovery(now, |_| None, |_, _| false, approve);
+    let (status, poll) = service.step_with_verified_recovery(now, |_| None, |_, _| false, approve);
     assert!(poll.is_some());
     status
 }
@@ -130,7 +127,10 @@ fn expired_trial_preserves_active_route_and_advances_candidate_only() {
     let now = start + Duration::from_secs(5);
     start_trial(&mut service, now, 1, second);
     let expiry = now + Duration::from_secs(15);
-    assert_eq!(step(&mut service, expiry, deny), RefreshStatus::ProfileExpired);
+    assert_eq!(
+        step(&mut service, expiry, deny),
+        RefreshStatus::ProfileExpired
+    );
     assert_eq!(service.adapter().active_profile(), Some(0));
     assert_eq!(service.adapter().addresses().unwrap(), (front, back));
     assert_eq!(service.adapter().sockets().usage().current(), 2);
