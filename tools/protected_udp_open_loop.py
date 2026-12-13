@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Frozen-C-verified protected-profile load, strictly synthetic localhost."""
+import argparse
+import csv
+import os
+from pathlib import Path
+import select
+import subprocess
+import sys
+import time
+from contextlib import closing
+
+from native_udp_driver import run_native
+from packet_flow_open_loop import COLUMNS, collect, frame, payload
+from paired_udp import initiation, peer, profile, usage
+
+PROFILES = ("fixed_pad", "fixed_hp", "range_hp")
+SIZES = (64, 1400)
+RATES = (80_000, 350_000)
+
+
+def params_for(name, front, remote):
+    params = profile(front, remote)
+    params.pop("AWG_NO_GRO")
+    for i in range(1, 5):
+        low = 100 * i
+        params[f"AWG_S{i}"] = "16"
+        params[f"AWG_H{i}"] = f"{low}-{low + 31}" if name == "range_hp" else str(low)
+    if name != "fixed_pad":
+        params["AWG_HEADER_PROTECTION_KEY"] = "33" * 32
+    return params
+
+
+def decode(helper, operation, wire):
+    return subprocess.run(
+        [str(helper.resolve()), operation], input=wire, stdout=subprocess.PIPE,
+        check=True, timeout=3,
+    ).stdout
+
+
+def startup(proc, client, server, front, helper):
+    native = initiation(1)
+    server.settimeout(0.1)
+    for _ in range(20):
+        if proc.poll() is not None:
+            raise RuntimeError("owner exited during startup")
+        client.sendto(native, front)
+        try:
+            wire, remote = server.recvfrom(1501)
+        except TimeoutError:
+            continue
+        if remote[0] != "127.0.0.1" or decode(helper, "decode-startup", wire) != native:
+            raise ValueError("unexpected startup datagram")
+        server.settimeout(1)
+        deadline = time.monotonic() + 0.05
+        while time.monotonic() < deadline:
+            readable, _, _ = select.select([server], [], [], max(0, deadline - time.monotonic()))
+            if not readable:
+                break
+            wire, source = server.recvfrom(1501)
+            if source != remote or decode(helper, "decode-startup", wire) != native:
+                raise ValueError("unexpected startup traffic")
+        return remote
+    raise TimeoutError("protected startup")
+
+
+def prime(client, server, front, remote, helper, body):
+    native = frame(4, 0, body)
+    client.sendto(native, front)
+    wire, source = server.recvfrom(1501)
+    if source != remote or decode(helper, "decode-transport", wire) != native:
+        raise ValueError("unexpected outbound transport")
+    server.sendto(wire, remote)
+    reply, source = client.recvfrom(1501)
+    if source != front or reply != native:
+        raise ValueError("unexpected inbound transport")
+
+
+def measure(name, backend, binary, helper, cpus, direction, size, rate):
+    with closing(peer()) as client, closing(peer()) as server:
+        with closing(peer()) as reservation:
+            front = reservation.getsockname()
+        params = params_for(name, front, server.getsockname())
+        cmd = ["taskset", "-c", str(cpus[1]), str(binary.resolve())]
+        if backend == "wait":
+            params["AWG_TEST_WAIT"] = "1"
+        if backend == "mapped_batch_wait":
+            params["AWG_TEST_BATCH_MAP"] = "1"
+        if backend != "c":
+            cmd.extend(str(a[1]) for a in (front, client.getsockname(), server.getsockname()))
+        proc = subprocess.Popen(cmd, env=params, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL)
+        try:
+            remote = startup(proc, client, server, front, helper)
+            body = payload(size)
+            prime(client, server, front, remote, helper, body)
+            if direction == "outbound":
+                return collect(proc, client, server, front, remote, (4, 400),
+                               body, rate, cpus[2], helper)
+            return collect(proc, server, client, remote, front, (400, 4),
+                           body, rate, cpus[2], helper)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                raise
+
+
+def direct(helper, cpus, size, rate, duration):
+    with closing(peer()) as sender, closing(peer()) as receiver:
+        result = run_native(
+            helper, sender, receiver, receiver.getsockname(), sender.getsockname(),
+            (400, 400), size, rate, duration, cpus[0], cpus[2], os.getpid(),
+            lambda _: (0, 0),
+        )
+        sent, attempted, elapsed, tx, seen, tail, rx, *_ = result
+        accepted, received = sum(sent), sum(seen)
+        planned = rate * duration
+        assert 0 < received <= accepted <= attempted <= planned
+        assert not any(b and not a for a, b in zip(sent, seen, strict=True))
+        assert elapsed > 0 and tail <= received
+        return [size, rate, planned, attempted, accepted, received,
+                accepted - received, planned - attempted, elapsed, tx, rx, tail]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reference", type=Path, required=True)
+    parser.add_argument("--rust", type=Path, required=True)
+    parser.add_argument("--batch", type=Path, required=True)
+    parser.add_argument("--helper", type=Path, required=True)
+    parser.add_argument("--profile", choices=PROFILES, required=True)
+    parser.add_argument("--calibration", type=Path, required=True)
+    args = parser.parse_args()
+    cpus = sorted(os.sched_getaffinity(0))
+    if len(cpus) < 3:
+        raise RuntimeError("three logical CPUs required")
+    os.sched_setaffinity(0, {cpus[0]})
+    os.environ["AWG_TEST_FIXTURE_PROFILE"] = args.profile
+    print(f"profile={args.profile} sender={cpus[0]} owner={cpus[1]} receiver={cpus[2]} hz={os.sysconf('SC_CLK_TCK')}",
+          file=sys.stderr)
+    low = direct(args.helper, cpus, 64, 1000, 1)
+    assert low[4] >= 900 and low[6] == 0
+    with args.calibration.open("w", newline="") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(["bytes", "target_pps", "planned", "attempted", "accepted",
+                         "received", "loss", "skipped_slots", "elapsed_ns",
+                         "sender_cpu_ns", "receiver_cpu_ns", "tail_received"])
+        for size in SIZES:
+            for rate in RATES:
+                writer.writerow(direct(args.helper, cpus, size, rate, 2))
+    owners = [("c", args.reference), ("wait", args.rust), ("mapped_batch_wait", args.batch)]
+    writer = csv.writer(sys.stdout, lineterminator="\n")
+    writer.writerow(COLUMNS)
+    for sample in range(2):
+        for size in SIZES:
+            for direction in ("outbound", "inbound"):
+                for rate in RATES:
+                    for backend, binary in owners[::1 if sample == 0 else -1]:
+                        result = measure(args.profile, backend, binary, args.helper,
+                                         cpus, direction, size, rate)
+                        writer.writerow([sample, backend, direction, size, rate, *result])
+                        sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()
