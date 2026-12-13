@@ -46,6 +46,7 @@ mod linux {
         end: usize,
         admitted: Instant,
         gso_enabled: bool,
+        counters: Option<super::gso::Counters>,
     }
 
     fn count(result: libc::c_int) -> io::Result<usize> {
@@ -79,6 +80,7 @@ mod linux {
                 end: 0,
                 admitted: Instant::now(),
                 gso_enabled: false,
+                counters: None,
             }
         }
 
@@ -143,6 +145,7 @@ mod linux {
                     &self.slots[self.head..self.end],
                     &self.lengths[self.head..self.end],
                     &mut self.gso_enabled,
+                    self.counters.as_mut(),
                 )?;
                 if let Some(sent) = sent {
                     self.retire(sent);
@@ -164,6 +167,9 @@ mod linux {
                 }
             });
             let mut messages = headers(&mut vectors);
+            if let Some(stats) = &mut self.counters {
+                stats.ordinary_calls += 1;
+            }
             // SAFETY: pending entries reference initialized live buffers and
             // connected socket. The kernel reads only the supplied lengths.
             let sent = count(unsafe {
@@ -178,6 +184,9 @@ mod linux {
                 if message.msg_len as usize != self.lengths[self.head + i] {
                     return Err(ErrorKind::WriteZero.into());
                 }
+            }
+            if let Some(stats) = &mut self.counters {
+                stats.ordinary_packets += sent as u64;
             }
             self.retire(sent);
             Ok(sent)
@@ -396,8 +405,9 @@ mod linux {
         let profile = wire_profile(&values)?;
         let requested = std::env::var("AWG_TEST_BATCH_DEPTH");
         let gso = std::env::var_os("AWG_TEST_BATCH_GSO").is_some();
+        let report = std::env::var_os("AWG_TEST_BATCH_REPORT").is_some();
         if inplace {
-            if gso || !matches!(requested, Err(std::env::VarError::NotPresent)) {
+            if gso || report || !matches!(requested, Err(std::env::VarError::NotPresent)) {
                 return Err(ErrorKind::InvalidInput.into());
             }
             return run_inplace(local, remote, &profile);
@@ -408,7 +418,7 @@ mod linux {
             Err(_) => return Err(ErrorKind::InvalidInput.into()),
         };
         let drain = std::env::var_os("AWG_TEST_BATCH_DRAIN").is_some();
-        if drain && (depth != SLOTS || gso) {
+        if drain && (depth != SLOTS || gso || report) {
             return Err(ErrorKind::InvalidInput.into());
         }
         match depth {
@@ -443,8 +453,15 @@ mod linux {
         let mut inbound = MappedBatch::<N>::new();
         outbound.output.gso_enabled = gso;
         inbound.output.gso_enabled = gso;
+        let stop = report_stop()?;
+        if stop.is_some() {
+            outbound.output.counters = Some(super::gso::Counters::default());
+            inbound.output.counters = Some(super::gso::Counters::default());
+        }
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(20) {
+        while start.elapsed() < Duration::from_secs(20)
+            && !stop.as_ref().is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+        {
             let progress = if drain {
                 outbound.step_drained(local, remote, profile, true)?
                     + inbound.step_drained(remote, local, profile, false)?
@@ -456,7 +473,31 @@ mod linux {
                 wait_readable(local, remote)?;
             }
         }
+        for (direction, output) in [("outbound", &outbound.output), ("inbound", &inbound.output)] {
+            if let Some(stats) = &output.counters {
+                stats.report(direction, output.end - output.head);
+            }
+        }
         Ok(())
+    }
+
+    // Only the opt-in measurement uses a control pipe. A single byte or EOF
+    // requests shutdown after the current bounded scheduler step.
+    fn report_stop() -> io::Result<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> {
+        use std::io::Read;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        if std::env::var_os("AWG_TEST_BATCH_REPORT").is_none() {
+            return Ok(None);
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        std::thread::Builder::new().name("gso-report-stop".into()).spawn(move || {
+            let _ = io::stdin().read(&mut [0u8; 1]);
+            flag.store(true, Ordering::Relaxed);
+        })?;
+        Ok(Some(stop))
     }
 
     fn run_inplace(local: &UdpSocket, remote: &UdpSocket, profile: &WireProfile) -> io::Result<()> {
@@ -515,6 +556,7 @@ mod linux {
         }
         if std::env::var_os("AWG_TEST_BATCH_DEPTH").is_some()
             || std::env::var_os("AWG_TEST_BATCH_GSO").is_some()
+            || std::env::var_os("AWG_TEST_BATCH_REPORT").is_some()
         {
             return Err(ErrorKind::InvalidInput.into());
         }
