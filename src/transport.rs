@@ -39,6 +39,10 @@ pub(crate) struct Port {
 }
 
 impl Port {
+    pub(crate) fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.socket.local_addr()
+    }
+
     pub(crate) fn peer(&self) -> SocketAddr {
         self.peer
     }
