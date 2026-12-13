@@ -1,5 +1,7 @@
 //! A fixed pair of pre-authorized endpoints. No discovery, roaming or routing.
 
+pub mod family;
+
 use std::io::{self, ErrorKind};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -150,6 +152,10 @@ impl FixedAdapter {
                 udp_window: pair.udp_window,
             }),
         })
+    }
+
+    pub(super) fn remote_peer(&self) -> Option<SocketAddr> {
+        self.live.as_ref().map(|live| live.udp.remote_peer())
     }
 
     pub(super) fn active_mode(&self) -> Option<Mode> {

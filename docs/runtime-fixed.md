@@ -52,5 +52,7 @@ observations represent a reply. No visible header grants peer identity.
 
 Tests combine synthetic intervals with live UDP delivery, failed bind,
 reply cancellation, recovery, stale and late events, and terminal shutdown.
-This does not create a service thread or autonomously discover a host. The
-full DNS scheduler, multi-profile fallback and device acceptance remain open.
+Periodic system DNS refresh is available through step_with_dns. A fresh
+normal profile can use [dual-stack startup](dns-m07ab.md) before transferring
+the winning pair to Supervised. Live family re-probing, service activation,
+multi-profile fallback and device acceptance remain open.

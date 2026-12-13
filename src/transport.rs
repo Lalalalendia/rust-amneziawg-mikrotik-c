@@ -17,7 +17,7 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
-    fn open(self) -> io::Result<Port> {
+    pub(crate) fn open(self) -> io::Result<Port> {
         if self.bind.is_ipv4() != self.peer.is_ipv4()
             || self.peer.port() == 0
             || self.peer.ip().is_unspecified()
@@ -33,13 +33,33 @@ impl Endpoint {
     }
 }
 
-struct Port {
+pub(crate) struct Port {
     socket: UdpSocket,
     peer: SocketAddr,
 }
 
 impl Port {
-    fn read(&self, slot: &mut [u8]) -> io::Result<usize> {
+    pub(crate) fn peer(&self) -> SocketAddr {
+        self.peer
+    }
+
+    pub(crate) fn send(&self, packet: &[u8]) -> io::Result<()> {
+        if self.socket.send(packet)? != packet.len() {
+            return Err(ErrorKind::WriteZero.into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn peek(&self, slot: &mut [u8]) -> io::Result<usize> {
+        let (size, from) = self.socket.peek_from(slot)?;
+        if from != self.peer {
+            let _ = self.read(slot);
+            return Err(ErrorKind::PermissionDenied.into());
+        }
+        Ok(size)
+    }
+
+    pub(crate) fn read(&self, slot: &mut [u8]) -> io::Result<usize> {
         // A datagram may have been queued between bind and connect.
         let (size, from) = self.socket.recv_from(slot)?;
         if from != self.peer {
@@ -82,13 +102,25 @@ impl UdpBridge {
         ))
     }
 
+    pub(crate) fn ports(&self) -> (&Port, &Port) {
+        (&self.local, &self.remote)
+    }
+
+    pub(crate) fn remote_peer(&self) -> SocketAddr {
+        self.remote.peer
+    }
+
     /// Open before retiring. The owner excludes concurrent polls. All admitted
     /// packets belong to the old pair, even when the new address is identical.
     pub(crate) fn replace_remote(&mut self, next: Endpoint) -> io::Result<(usize, usize)> {
-        let replacement = next.open()?;
+        Ok(self.install_remote(next.open()?))
+    }
+
+    /// Keep a selected socket and the reply still waiting on it.
+    pub(crate) fn install_remote(&mut self, replacement: Port) -> (usize, usize) {
         let discarded = (self.outbound.discard(), self.inbound.discard());
         self.remote = replacement;
-        Ok(discarded)
+        discarded
     }
 
     /// Drive both directions once. The caller schedules further polls, including

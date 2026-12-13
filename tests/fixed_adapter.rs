@@ -25,12 +25,10 @@ fn peer() -> (UdpSocket, Endpoint) {
     (socket, Endpoint { bind, peer })
 }
 
-fn open(
-    listener: Endpoint,
-    remote: Endpoint,
-    mode: Mode,
-    junk: u8,
-) -> Result<FixedAdapter, StartError> {
+#[path = "fixed_adapter/family.rs"]
+mod family;
+
+fn settings(junk: u8) -> BTreeMap<String, String> {
     let mut values = BTreeMap::new();
     for (name, value) in [
         ("SERVER_PUB", STANDARD.encode([17; 32])),
@@ -47,8 +45,12 @@ fn open(
         values.insert(format!("AWG_S{i}"), "16".into());
         values.insert(format!("AWG_H{i}"), format!("{i}00-{i}31"));
     }
-    let profiles = ProfileSet::parse(
-        &ConfigInput::new(&values),
+    values
+}
+
+fn profiles(values: &BTreeMap<String, String>, mode: Mode) -> ProfileSet<'_> {
+    ProfileSet::parse(
+        &ConfigInput::new(values),
         mode,
         ProfileAdmission {
             junk: JunkBudget {
@@ -59,19 +61,31 @@ fn open(
             peer_file: None,
         },
     )
-    .unwrap();
-    FixedAdapter::bind(
-        FixedPair {
-            listener,
-            remote,
-            limits: Limits {
-                slots: 2,
-                max_payload: 1500,
-                max_age: Duration::from_secs(1),
-            },
-            udp_window: 500,
+    .unwrap()
+}
+
+fn pair(listener: Endpoint, remote: Endpoint) -> FixedPair {
+    FixedPair {
+        listener,
+        remote,
+        limits: Limits {
+            slots: 2,
+            max_payload: 1500,
+            max_age: Duration::from_secs(1),
         },
-        &profiles,
+        udp_window: 500,
+    }
+}
+
+fn open(
+    listener: Endpoint,
+    remote: Endpoint,
+    mode: Mode,
+    junk: u8,
+) -> Result<FixedAdapter, StartError> {
+    FixedAdapter::bind(
+        pair(listener, remote),
+        &profiles(&settings(junk), mode),
         mode,
     )
 }
@@ -479,5 +493,222 @@ mod supervised {
         let mut owner = open(local, first, Mode::Normal, 0).unwrap();
         owner.stop(StopReason::Requested).unwrap();
         assert!(Supervised::new(owner, 60, true, Instant::now()).is_none());
+    }
+}
+
+mod refresh {
+    use super::{Mode, StopReason, open, packet, peer, read};
+    use awg_proxy_rust::config::general::GeneralConfig;
+    use awg_proxy_rust::config::input::ConfigInput;
+    use awg_proxy_rust::dns::{Candidates, LookupError};
+    use awg_proxy_rust::failover::watchdog::{Activity, Decision};
+    use awg_proxy_rust::runtime::fixed::ReplaceError;
+    use awg_proxy_rust::runtime::refresh::RefreshStatus as Status;
+    use awg_proxy_rust::runtime::supervised::{Supervised, Update};
+    use awg_proxy_rust::transport::{Endpoint, Transmit};
+    use std::collections::BTreeMap;
+    use std::net::{SocketAddr, UdpSocket};
+    use std::time::{Duration, Instant};
+
+    const TIMEOUT: Duration = Duration::from_secs(3);
+
+    fn config(host: &str, port: u16, seconds: i32) -> GeneralConfig {
+        let values = BTreeMap::from([
+            ("AWG_LISTEN".into(), ":51820".into()),
+            ("AWG_REMOTE".into(), format!("{host}:{port}")),
+            ("AWG_DNS_REFRESH".into(), seconds.to_string()),
+        ]);
+        GeneralConfig::parse(&ConfigInput::new(&values)).unwrap()
+    }
+
+    fn previous(new: Endpoint) -> (UdpSocket, Endpoint) {
+        let address = SocketAddr::from(([127, 0, 0, 2], new.peer.port()));
+        let socket = UdpSocket::bind(address).unwrap();
+        socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+        (
+            socket,
+            Endpoint {
+                peer: address,
+                ..new
+            },
+        )
+    }
+
+    fn finish(
+        service: &mut Supervised,
+        now: Instant,
+        mut choose: impl FnMut(Candidates) -> Option<Endpoint>,
+    ) -> Status {
+        let limit = Instant::now() + TIMEOUT;
+        loop {
+            let (status, poll) = service.step_with_dns(now, &mut choose);
+            assert!(poll.is_some());
+            if status != Status::Resolving {
+                return status;
+            }
+            assert!(Instant::now() < limit);
+            std::thread::yield_now();
+        }
+    }
+
+    fn unexpected(_: Candidates) -> Option<Endpoint> {
+        panic!("no handoff expected")
+    }
+
+    #[test]
+    fn two_absences_move_live_traffic_and_leave_the_listener_intact() {
+        let (client, local) = peer();
+        let (new, approved) = peer();
+        let (old, first) = previous(approved);
+        let adapter = open(local, first, Mode::Normal, 0).unwrap();
+        let (front, back) = adapter.addresses().unwrap();
+        let epoch = adapter.remote_epoch().unwrap();
+        let start = Instant::now();
+        let at = |sec| start + Duration::from_secs(sec);
+        let mut service = Supervised::new(adapter, 60, false, start).unwrap();
+        let host = config("localhost", approved.peer.port(), 12);
+        assert!(service.enable_dns(&host, TIMEOUT, start).unwrap());
+        assert_eq!(
+            service.enable_dns(&host, TIMEOUT, start),
+            Err(LookupError::Busy)
+        );
+        assert_eq!(service.step_with_dns(at(9), unexpected).0, Status::Idle);
+        let native = packet(4, 64, 17);
+        client.send_to(&native, front).unwrap();
+        let (status, poll) = service.step_with_dns(at(10), unexpected);
+        assert_eq!(status, Status::Resolving);
+        assert_eq!(poll.unwrap().io.outbound.transmit, Transmit::Sent(80));
+        assert_eq!(read(&old, back).len(), 80);
+        assert_eq!(
+            finish(&mut service, at(10), unexpected),
+            Status::FirstAbsence
+        );
+        assert_eq!(service.adapter().addresses().unwrap(), (front, back));
+        let changed = finish(&mut service, at(20), |c| {
+            assert_eq!(c.v4, Some(approved.peer));
+            Some(approved)
+        });
+        assert!(matches!(changed, Status::Replaced(_)));
+        let (same, fresh) = service.adapter().addresses().unwrap();
+        assert_eq!(same, front);
+        assert_ne!(back, fresh);
+        assert_eq!(
+            service.observe(&epoch, at(25), Activity::default(), |_| None),
+            Err(ReplaceError::Stale)
+        );
+        client.send_to(&native, front).unwrap();
+        let (_, poll) = service.step_with_dns(at(25), unexpected);
+        assert_eq!(poll.unwrap().io.outbound.transmit, Transmit::Sent(80));
+        let wire = read(&new, fresh);
+        new.send_to(&wire, fresh).unwrap();
+        let (_, poll) = service.step_with_dns(at(25), unexpected);
+        assert_eq!(poll.unwrap().io.inbound.transmit, Transmit::Sent(64));
+        assert_eq!(read(&client, same), native);
+        assert_eq!(finish(&mut service, at(30), unexpected), Status::Current);
+        assert_eq!(service.adapter().sockets().usage().current(), 2);
+    }
+
+    #[test]
+    fn late_answer_and_failed_or_unauthorized_changes_cannot_steal_a_route() {
+        let (_client, local) = peer();
+        let (_new, approved) = peer();
+        let (_old, first) = previous(approved);
+        let adapter = open(local, first, Mode::Normal, 0).unwrap();
+        let before = adapter.addresses().unwrap();
+        let start = Instant::now();
+        let at = |sec| start + Duration::from_secs(sec);
+        let mut service = Supervised::new(adapter, 60, false, start).unwrap();
+        let host = config("localhost", approved.peer.port(), 1);
+        service.enable_dns(&host, TIMEOUT, start).unwrap();
+        assert_eq!(
+            finish(&mut service, at(5), unexpected),
+            Status::FirstAbsence
+        );
+        assert_eq!(
+            service.step_with_dns(at(10), unexpected).0,
+            Status::Resolving
+        );
+        assert_eq!(
+            service.step_with_dns(at(13), unexpected).0,
+            Status::LookupFailed(LookupError::Deadline)
+        );
+        let mut seconds = 15;
+        let limit = Instant::now() + TIMEOUT;
+        loop {
+            match finish(&mut service, at(seconds), |_| Some(first)) {
+                Status::LookupFailed(LookupError::Busy) => {
+                    assert!(Instant::now() < limit);
+                    seconds += 5;
+                    std::thread::yield_now();
+                }
+                Status::Declined => break,
+                other => panic!("expected rejection, received {other:?}"),
+            }
+        }
+        assert_eq!(
+            finish(&mut service, at(seconds + 5), unexpected),
+            Status::FirstAbsence
+        );
+        let occupied = Endpoint {
+            bind: approved.peer,
+            ..approved
+        };
+        assert_eq!(
+            finish(&mut service, at(seconds + 10), |_| Some(occupied)),
+            Status::HandoffFailed(ReplaceError::Transport(std::io::ErrorKind::AddrInUse))
+        );
+        assert_eq!(service.adapter().addresses().unwrap(), before);
+        assert_eq!(service.adapter().sockets().usage().current(), 2);
+    }
+
+    #[test]
+    fn reconnect_takes_priority_over_inflight_dns_and_stop_cancels_both() {
+        let (_client, local) = peer();
+        let (_new, approved) = peer();
+        let (_old, first) = previous(approved);
+        let adapter = open(local, first, Mode::Normal, 0).unwrap();
+        let epoch = adapter.remote_epoch().unwrap();
+        let start = Instant::now();
+        let at = |sec| start + Duration::from_secs(sec);
+        let mut service = Supervised::new(adapter, 5, false, start).unwrap();
+        let mut cfg = config("localhost", approved.peer.port(), 0);
+        assert!(!service.enable_dns(&cfg, TIMEOUT, start).unwrap());
+        let literal = config("127.0.0.1", approved.peer.port(), 5);
+        assert!(!service.enable_dns(&literal, TIMEOUT, start).unwrap());
+        cfg.dns_refresh_seconds = 5;
+        cfg.dns_server = Some("127.0.0.1".parse().unwrap());
+        assert_eq!(
+            service.enable_dns(&cfg, TIMEOUT, start),
+            Err(LookupError::InvalidEndpoint)
+        );
+        cfg.dns_server = None;
+        assert_eq!(
+            service.enable_dns(&cfg, Duration::ZERO, start),
+            Err(LookupError::Deadline)
+        );
+        assert!(service.enable_dns(&cfg, TIMEOUT, start).unwrap());
+        assert_eq!(
+            service.step_with_dns(at(5), unexpected).0,
+            Status::Resolving
+        );
+        let init = Activity {
+            initiation: true,
+            ..Activity::default()
+        };
+        assert_eq!(
+            service.observe(&epoch, at(5), init, |_| None),
+            Ok(Update::AwaitingCandidate(Decision::Reconnect))
+        );
+        assert_eq!(service.step_with_dns(at(10), unexpected).0, Status::Idle);
+        assert!(matches!(
+            service.observe(&epoch, at(10), init, |_| Some(approved)),
+            Ok(Update::Replaced(Decision::Reconnect, _))
+        ));
+        assert_eq!(service.step_with_dns(at(10), unexpected).0, Status::Idle);
+        service.stop(StopReason::Deadline).unwrap();
+        let (status, io) = service.step_with_dns(at(60), unexpected);
+        assert_eq!(status, Status::Disabled);
+        assert!(io.is_none());
+        assert_eq!(service.adapter().sockets().usage().current(), 0);
     }
 }
