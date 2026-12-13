@@ -72,15 +72,28 @@ fn storage<T: Copy>() -> Result<Vec<Option<T>>, SessionError> {
     Ok(entries)
 }
 
+// One checked allocation per table, independent of packet processing.
+// Use compare_exchange for both Rust 1.85 and the current stable compiler.
+fn next_owner() -> Result<usize, SessionError> {
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    let mut current = NEXT.load(Ordering::Relaxed);
+    loop {
+        let next = current
+            .checked_add(1)
+            .ok_or(SessionError::GenerationExhausted)?;
+        match NEXT.compare_exchange(current, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(id) => return Ok(id),
+            Err(observed) => current = observed,
+        }
+    }
+}
+
 impl Sessions {
     pub fn new(ttl: Duration) -> Result<Self, SessionError> {
         if ttl.is_zero() {
             return Err(SessionError::Invalid);
         }
-        static NEXT: AtomicUsize = AtomicUsize::new(1);
-        let owner = NEXT
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
-            .map_err(|_| SessionError::GenerationExhausted)?;
+        let owner = next_owner()?;
         Ok(Self {
             owner,
             slots: storage()?,
