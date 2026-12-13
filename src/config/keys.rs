@@ -136,3 +136,41 @@ impl<'a> KeyInputs<'a> {
         })
     }
 }
+
+/// Content supplied by a caller that has already performed bounded file IO.
+/// The parser never opens a path. No Debug implementation exposes this input.
+pub struct PeerFileContents<'a> {
+    pub path: &'a str,
+    pub text: &'a str,
+}
+
+impl KeyInputs<'_> {
+    pub(super) fn complete_peers(
+        &mut self,
+        supplied: Option<PeerFileContents<'_>>,
+    ) -> Result<(), ConfigError> {
+        let field = "AWG_CLIENT_PUBS_FILE";
+        match (self.direct_peers_file, supplied) {
+            (None, None) => {}
+            (Some(expected), Some(file)) if expected == file.path => {
+                let peers = parse_peer_list(field, file.text)?;
+                for peer in peers {
+                    if !self.direct_peers.contains(&peer) {
+                        if self.direct_peers.len() == MAX_SERVER_PEERS {
+                            return Err(ConfigError::new(field, ErrorKind::OutOfRange));
+                        }
+                        self.direct_peers.push(peer);
+                    }
+                }
+            }
+            (Some(_), None) => {
+                return Err(ConfigError::new(field, ErrorKind::Missing));
+            }
+            _ => return Err(ConfigError::new(field, ErrorKind::Invalid)),
+        }
+        if self.client.is_none() && self.direct_peers.is_empty() {
+            return Err(ConfigError::new("AWG_CLIENT_PUB", ErrorKind::Missing));
+        }
+        Ok(())
+    }
+}

@@ -10,6 +10,8 @@ pub mod keys;
 pub mod number;
 pub mod performance;
 pub mod profile;
+pub mod profile_set;
 pub mod recovery;
+pub mod startup;
 pub mod templates;
 pub mod validation;
