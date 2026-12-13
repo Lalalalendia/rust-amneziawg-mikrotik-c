@@ -1,4 +1,4 @@
-//! Periodic system DNS checks for a single supervised endpoint.
+//! Prospective route state and periodic DNS checks for a supervised endpoint.
 //! The selector is a local policy decision, independent of DNS and wire data.
 
 use std::net::SocketAddr;
@@ -27,6 +27,15 @@ pub enum RefreshStatus {
     LookupFailed(LookupError),
     HandoffFailed(ReplaceError),
     Replaced(Discarded),
+    ProfileProbing,
+    ProfileExpired,
+    ProfileReplaced(Discarded),
+}
+
+/// A separately authorized candidate-profile trial shares the same probe.
+pub(super) struct ProfileTrial {
+    pub(super) stage: u8,
+    pub(super) probe: Box<Probe>,
 }
 
 pub(super) struct Refresh {

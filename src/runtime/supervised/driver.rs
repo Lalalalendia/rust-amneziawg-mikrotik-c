@@ -15,6 +15,10 @@ use super::{
 pub trait ControlPolicy {
     fn choose_dns(&self, candidates: Candidates) -> Option<RouteChoice>;
     fn approve_dns(&self, peer: SocketAddr, native: &[u8]) -> bool;
+    /// Separate authorization for the candidate codec. Default deny.
+    fn approve_profile(&self, _stage: u8, _peer: SocketAddr, _native: &[u8]) -> bool {
+        false
+    }
     fn activity(&self, now: Instant, current: &RemoteEpoch) -> Option<(RemoteEpoch, Activity)>;
     fn choose_recovery(&self, decision: Decision) -> Option<Endpoint>;
 }
@@ -97,16 +101,25 @@ impl Turn {
         now: Instant,
         policy: &impl ControlPolicy,
     ) -> Result<Poll, ComponentError> {
-        let (status, poll) = service.step_with_verified_dns(
+        let (status, poll) = service.step_with_verified_recovery(
             now,
             |candidates| policy.choose_dns(candidates),
             |peer, native| policy.approve_dns(peer, native),
+            |stage, peer, native| policy.approve_profile(stage, peer, native),
         );
         let poll = poll.ok_or(ComponentError::AdmissionClosed)?;
         match status {
             RefreshStatus::Replaced(_) => {
                 self.last_check = now;
                 self.counts.dns_handoffs = self.counts.dns_handoffs.saturating_add(1);
+            }
+            RefreshStatus::ProfileReplaced(_) => {
+                self.last_check = now;
+                self.counts.recovery_handoffs = self.counts.recovery_handoffs.saturating_add(1);
+            }
+            RefreshStatus::ProfileExpired => {
+                self.last_check = now;
+                self.counts.failed_handoffs = self.counts.failed_handoffs.saturating_add(1);
             }
             RefreshStatus::HandoffFailed(error) => self.failure(error)?,
             _ => {}

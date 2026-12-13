@@ -34,6 +34,10 @@ impl ProfileBank {
         })
     }
 
+    pub(super) fn candidate(&self, stage: usize) -> Option<&WireProfile> {
+        self.inactive.get(stage)?.as_ref()
+    }
+
     pub(super) fn take(&mut self, stage: usize) -> Option<WireProfile> {
         self.inactive.get_mut(stage).and_then(Option::take)
     }

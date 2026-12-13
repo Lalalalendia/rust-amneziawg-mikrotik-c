@@ -9,6 +9,9 @@ use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::time::{Duration, Instant};
 
+#[path = "profiles/verified.rs"]
+mod verified;
+
 fn chain(stages: usize) -> BTreeMap<String, String> {
     let mut values = settings(0);
     values.remove("AWG_HEADER_PROTECTION_KEY");

@@ -1,7 +1,8 @@
-//! Keep the current pair forwarding while a DNS replacement proves responsive.
+//! Keep the current pair forwarding while a route or profile proves responsive.
 //! Only one prospective socket can exist alongside the two running sockets.
 
 use std::io::ErrorKind;
+use std::mem;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -11,7 +12,7 @@ use zeroize::Zeroizing;
 use super::family::{WINDOW, replied};
 use super::{ComponentError, Discarded, FixedAdapter, Poll, RemoteEpoch, ReplaceError};
 use crate::dns::Candidates;
-use crate::protocol::native::{NativeHeader, NativeMessage};
+use crate::protocol::native::{INITIATION_BYTES, NativeHeader, NativeMessage};
 use crate::transport::{Endpoint, Port};
 
 /// Independently authorized endpoints, in preferred order. Both must occur
@@ -69,6 +70,7 @@ pub(in crate::runtime) enum Verdict {
 
 pub(in crate::runtime) struct Probe {
     epoch: RemoteEpoch,
+    stage: Option<usize>,
     port: Option<Port>,
     next: Option<Endpoint>,
     deadline: Instant,
@@ -110,12 +112,48 @@ impl Probe {
         };
         Ok(Box::new(Self {
             epoch,
+            stage: None,
             port: Some(port),
             next,
             deadline,
             delay,
             request: None,
         }))
+    }
+
+    /// Open a single candidate socket without changing the active codec.
+    pub(in crate::runtime) fn open_profile(
+        adapter: &mut FixedAdapter,
+        epoch: RemoteEpoch,
+        stage: usize,
+        endpoint: Endpoint,
+        now: Instant,
+    ) -> Result<Box<Self>, ReplaceError> {
+        adapter.check_remote(&epoch)?;
+        let live = adapter.live.as_ref().ok_or(ReplaceError::Stopped)?;
+        if !live.normal
+            || live
+                .alternatives
+                .as_deref()
+                .and_then(|bank| bank.candidate(stage))
+                .is_none()
+        {
+            return Err(ReplaceError::Accounting(ComponentError::InvalidTransition));
+        }
+        let choice = RouteChoice {
+            preferred: endpoint,
+            alternate: None,
+        };
+        let mut probe = Self::open(
+            adapter,
+            epoch,
+            choice,
+            now,
+            WINDOW,
+            Duration::from_millis(250),
+        )?;
+        probe.stage = Some(stage);
+        Ok(probe)
     }
 
     /// Check the current socket before rotating. A reply already queued
@@ -135,8 +173,16 @@ impl Probe {
         };
         let live = adapter.live.as_ref().ok_or(ReplaceError::Stopped)?;
         let port = self.port.as_ref().ok_or(ReplaceError::Stale)?;
+        let codec = match self.stage {
+            None => &live.profile,
+            Some(stage) => live
+                .alternatives
+                .as_deref()
+                .and_then(|bank| bank.candidate(stage))
+                .ok_or(ReplaceError::Stale)?,
+        };
         if let Some(sent) = request.sent {
-            if request.contacted && replied(port, live, request.sender, live.limit, approve) {
+            if request.contacted && replied(port, codec, request.sender, live.limit, approve) {
                 return Ok(Verdict::Approved);
             }
             if now.saturating_duration_since(sent) >= self.delay {
@@ -164,11 +210,35 @@ impl Probe {
         now: Instant,
     ) -> Option<Poll> {
         let live = adapter.live.as_mut()?;
+        let mut initiation = None;
         let poll = live.poll_observed(|native, wire| {
-            if let Some(request) = Request::capture(native, wire) {
-                self.request = Some(request);
+            if self.stage.is_none() {
+                if let Some(request) = Request::capture(native, wire) {
+                    self.request = Some(request);
+                }
+            } else if matches!(
+                NativeMessage::parse(native, INITIATION_BYTES)
+                    .ok()
+                    .map(|message| message.header()),
+                Some(NativeHeader::Initiation { .. })
+            ) {
+                initiation = <[u8; INITIATION_BYTES]>::try_from(native)
+                    .ok()
+                    .map(Zeroizing::new);
             }
         });
+        if let Some(native) = initiation {
+            // A new initiation supersedes the old one even if its candidate
+            // conversion fails. Ordinary traffic is never copied to the spare.
+            self.request = self.stage.and_then(|stage| {
+                let codec = live.alternatives.as_deref()?.candidate(stage)?;
+                let mut wire = Zeroizing::new([0; 1500]);
+                let frame = codec
+                    .encode(&native[..], &mut wire[..live.limit], live.udp_window)
+                    .ok()?;
+                Request::capture(&native[..], &wire[..frame.length])
+            });
+        }
         if let (Some(request), Some(port)) = (&mut self.request, &self.port) {
             let retry = self.delay.max(Duration::from_millis(250));
             if request
@@ -210,6 +280,12 @@ impl Probe {
         adapter.check_remote(&self.epoch)?;
         let live = adapter.live.as_mut().ok_or(ReplaceError::Stopped)?;
         let port = self.port.take().ok_or(ReplaceError::Stale)?;
+        if let Some(stage) = self.stage {
+            let bank = live.alternatives.as_mut().ok_or(ReplaceError::Stale)?;
+            let candidate = bank.take(stage).ok_or(ReplaceError::Stale)?;
+            let old = mem::replace(&mut live.profile, candidate);
+            bank.commit(stage, old);
+        }
         let (outbound, inbound) = live.udp.install_remote(port);
         live.remote = RemoteEpoch(Arc::new(()));
         Ok(Discarded { outbound, inbound })
