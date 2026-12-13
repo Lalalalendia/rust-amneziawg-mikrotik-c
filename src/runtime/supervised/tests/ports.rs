@@ -92,7 +92,11 @@ fn invalid_authorization_and_entropy_failure_decline_without_fallback() {
     })
     .unwrap()
     .with_draws(first_then_second);
-    assert!(wrong.choose_recovery_from(Decision::Reconnect, current).is_none());
+    assert!(
+        wrong
+            .choose_recovery_from(Decision::Reconnect, current)
+            .is_none()
+    );
     let wrong_ip = PortPolicy::new(&remote, &Samples, |_, _, port| {
         Some(Endpoint {
             bind: "127.0.0.1:0".parse().unwrap(),
@@ -134,7 +138,11 @@ fn family_reset_is_forwarded_and_single_port_needs_no_entropy() {
     assert!(!policy.multiple_ports());
     let next = policy.choose_recovery_from(reset, current).unwrap();
     assert_eq!(next.peer, "[::1]:8000".parse().unwrap());
-    assert!(policy.choose_recovery_from(Decision::Hold, current).is_none());
+    assert!(
+        policy
+            .choose_recovery_from(Decision::Hold, current)
+            .is_none()
+    );
     assert!(
         policy
             .choose_recovery_from(Decision::Reconnect, "127.0.0.1:8001".parse().unwrap())

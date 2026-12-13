@@ -24,11 +24,7 @@ pub trait ControlPolicy {
 
     /// Optional context-aware selection. The address is the actual current
     /// peer, not the previously proposed or locally bound socket address.
-    fn choose_recovery_from(
-        &self,
-        decision: Decision,
-        _current: SocketAddr,
-    ) -> Option<Endpoint> {
+    fn choose_recovery_from(&self, decision: Decision, _current: SocketAddr) -> Option<Endpoint> {
         self.choose_recovery(decision)
     }
 }
