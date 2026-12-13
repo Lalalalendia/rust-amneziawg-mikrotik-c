@@ -2,6 +2,7 @@
 
 pub mod compatibility;
 pub mod cps;
+pub mod cps_render;
 pub mod diagnostics;
 pub mod endpoint;
 pub mod error;

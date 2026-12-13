@@ -1,0 +1,11 @@
+# M03B3B — immutable template model and offline rendering
+
+Syntax admission and compilation share one parser and the previously accepted 53-case differential fixture. The compiled model borrows validated static text and stores at most 32 typed segments in a fixed array. It has no heap allocation or publicly mutable state. Static hex is decoded during rendering; this deliberately trades repeated decoding work for a smaller borrowed representation. Measure it before considering cached decoded storage.
+
+Rendering accepts only a compiled model, explicit u32 timestamp and counter, caller-owned output and a fallible entropy callback. There is no socket, automatic clock access, file access or production generator hookup. Integer layout is explicit (big-endian timestamp, little-endian counter, matching the reference's supported little-endian targets). Short output is rejected before modification. Entropy failure or bounded rejection-sampling exhaustion clears the intended region and preserves any suffix. Letter/digit sampling uses rejection, not biased modulo. Source quality and production RNG lifecycle remain the responsibility of the integrating caller; synthetic test callbacks are not suitable for production.
+
+The fixed output limit remains 1500 bytes and the input/tag limits remain 8192 bytes and 32. No changes to network behavior or dependencies. Existing aggregate admission stays lightweight and checks shape without retaining compiled models. There is no production packet-generation or deployment integration.
+
+Eleven offline tests cover shared fixture agreement, exact static/timestamp/counter bytes, maximum and larger static inputs, empty-source tags, mixed segments, complete character alphabets, supplied-source behavior and deterministic replay, short-buffer and entropy failure semantics. The tests supplement the 14 pure-syntax mappings in M03B3A; they do not prove exact output equivalence for all C rendering cases. The source-predictability and protocol-specific preset tests remain reference-only, and production entropy integration is unaccepted. Additional differential rendering, allocation measurements and real target execution remain acceptance work. Keep M03B/C open until their full criteria are reviewed.
+
+No runtime enablement. All fixtures are synthetic and offline.
