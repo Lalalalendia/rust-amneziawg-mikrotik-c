@@ -99,3 +99,49 @@ impl UdpBridge {
         }
     }
 }
+
+impl Port {
+    /// Keep a sentinel byte on input and never pass the sentinel to a codec.
+    fn convert(
+        &self,
+        scratch: &mut [u8],
+        slot: &mut [u8],
+        map: impl FnOnce(&[u8], &mut [u8]) -> io::Result<usize>,
+    ) -> io::Result<usize> {
+        use zeroize::Zeroize;
+
+        let size = self.read(scratch)?;
+        let result = if size == scratch.len() {
+            Ok(slot.len())
+        } else {
+            let capacity = slot.len() - 1;
+            map(&scratch[..size], &mut slot[..capacity])
+        };
+        scratch[..size].zeroize();
+        result
+    }
+}
+
+impl UdpBridge {
+    /// Apply conversion only on admission. Retrying a blocked send never
+    /// redraws a header or changes the pending payload.
+    pub(crate) fn step_mapped(
+        &mut self,
+        scratch: &mut [u8],
+        outbound: impl FnOnce(&[u8], &mut [u8]) -> io::Result<usize>,
+        inbound: impl FnOnce(&[u8], &mut [u8]) -> io::Result<usize>,
+    ) -> Step {
+        Step {
+            outbound: self.outbound.poll(
+                Instant::now(),
+                |slot| self.local.convert(scratch, slot, outbound),
+                |packet| self.remote.socket.send(packet),
+            ),
+            inbound: self.inbound.poll(
+                Instant::now(),
+                |slot| self.remote.convert(scratch, slot, inbound),
+                |packet| self.local.socket.send(packet),
+            ),
+        }
+    }
+}

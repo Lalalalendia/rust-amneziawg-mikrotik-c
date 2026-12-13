@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! Development foundation and bounded parsing primitives. The runtime is not implemented.
+//! Bounded transport and protocol components. The production CLI remains unavailable.
 
 pub mod buffer;
 pub mod config;
