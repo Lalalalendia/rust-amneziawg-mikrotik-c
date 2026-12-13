@@ -8,7 +8,9 @@ use awg_proxy_rust::config::profile_set::{ProfileAdmission, ProfileSet};
 use awg_proxy_rust::config::validation::JunkBudget;
 use awg_proxy_rust::crypto::hash::{blake2s128_mac, blake2s256_parts};
 use awg_proxy_rust::protocol::wire::FrameError;
-use awg_proxy_rust::runtime::fixed::{FixedAdapter, FixedPair, StartError};
+use awg_proxy_rust::runtime::fixed::{
+    Discarded, FixedAdapter, FixedPair, ReplaceError, StartError,
+};
 use awg_proxy_rust::runtime::lifecycle::{State, StopReason};
 use awg_proxy_rust::transport::{Endpoint, Limits, Receive, Transmit};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -198,4 +200,139 @@ fn unsupported_behaviors_are_rejected_before_forwarding() {
             Some(StartError::UnsupportedProfile)
         );
     }
+}
+
+#[test]
+fn remote_change_preserves_listener_and_rejects_delayed_control_events() {
+    let (client, local) = peer();
+    let (old, first) = peer();
+    let (new, second) = peer();
+    let mut owner = open(local, first, Mode::Normal, 0).unwrap();
+    let (front, back) = owner.addresses().unwrap();
+    let current = owner.remote_epoch().unwrap();
+    let invalid = Endpoint {
+        bind: second.peer,
+        ..second
+    };
+    assert_eq!(
+        owner.replace_remote(&current, invalid),
+        Err(ReplaceError::Transport(std::io::ErrorKind::AddrInUse))
+    );
+    assert_eq!(owner.addresses().unwrap(), (front, back));
+    assert_eq!(owner.sockets().usage().current(), 2);
+    let native = packet(4, 96, 17);
+    client.send_to(&native, front).unwrap();
+    send(&mut owner, true);
+    let old_wire = read(&old, back);
+    old.send_to(&old_wire, back).unwrap();
+    assert_eq!(
+        owner.replace_remote(&current, second),
+        Ok(Discarded {
+            outbound: 0,
+            inbound: 0
+        })
+    );
+    let (same, fresh) = owner.addresses().unwrap();
+    assert_eq!(same, front);
+    assert_ne!(fresh, back);
+    assert_eq!(owner.sockets().usage().current(), 2);
+    assert_eq!(owner.sockets().usage().peak(), 3);
+    assert_eq!(
+        owner.replace_remote(&current, first),
+        Err(ReplaceError::Stale)
+    );
+    old.send_to(&old_wire, fresh).unwrap();
+    let native = packet(4, 112, 17);
+    client.send_to(&native, front).unwrap();
+    send(&mut owner, true);
+    let wire = read(&new, fresh);
+    assert_eq!(wire.len(), native.len() + 16);
+    new.send_to(&wire, fresh).unwrap();
+    send(&mut owner, false);
+    assert_eq!(read(&client, front), native);
+    client.set_nonblocking(true).unwrap();
+    assert_eq!(
+        client.recv(&mut [0; 256]).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    let next = owner.remote_epoch().unwrap();
+    owner.stop(StopReason::Requested).unwrap();
+    assert!(owner.remote_epoch().is_none());
+    assert_eq!(
+        owner.replace_remote(&next, first),
+        Err(ReplaceError::Stopped)
+    );
+    assert_eq!(owner.sockets().usage().current(), 0);
+    let mut restarted = open(local, first, Mode::Normal, 0).unwrap();
+    assert_eq!(
+        restarted.replace_remote(&next, second),
+        Err(ReplaceError::Stale)
+    );
+}
+
+#[test]
+fn watchdog_retry_reaches_another_configured_port_without_changing_listener() {
+    use awg_proxy_rust::config::endpoint::RemoteEndpoint;
+    use awg_proxy_rust::dns::{Query, Resolver, Rotation};
+    use awg_proxy_rust::failover::pick_port;
+    use awg_proxy_rust::failover::watchdog::{Activity, Decision, Watchdog};
+
+    let (client, local) = peer();
+    let (first, original) = peer();
+    let (second, next) = peer();
+    let remote = RemoteEndpoint::parse(&format!(
+        "127.0.0.1:{},{}",
+        original.peer.port(),
+        next.peer.port()
+    ))
+    .unwrap();
+    let mut resolver = Resolver::new().unwrap();
+    let mut owner = open(local, original, Mode::Normal, 0).unwrap();
+    let mut watch = Watchdog::new(Mode::Normal, 1, 60, 20, true).unwrap();
+    let (front, mut back) = owner.addresses().unwrap();
+    let mut active = original.peer;
+    for round in 0..32 {
+        let epoch = owner.remote_epoch().unwrap();
+        let init = packet(1, 148, 17);
+        client.send_to(&init, front).unwrap();
+        send(&mut owner, true);
+        let expected = if round % 2 == 0 { &first } else { &second };
+        assert!(read(expected, back).len() >= 164);
+        assert_eq!(
+            watch.tick(Activity {
+                initiation: true,
+                ..Activity::default()
+            }),
+            Decision::Hold
+        );
+        assert_eq!(watch.tick(Activity::default()), Decision::Hold);
+        assert!(matches!(
+            watch.tick(Activity::default()),
+            Decision::RetryPort { .. }
+        ));
+        let port = pick_port(&remote.ports, active.port(), || 1 - round % 2).unwrap();
+        let query = Query::new(&remote, port, Some(active.ip()), Rotation::Keep).unwrap();
+        active = resolver
+            .resolve(query, Duration::from_secs(1))
+            .unwrap()
+            .v4
+            .unwrap();
+        owner
+            .replace_remote(
+                &epoch,
+                Endpoint {
+                    bind: original.bind,
+                    peer: active,
+                },
+            )
+            .unwrap();
+        let (unchanged, updated) = owner.addresses().unwrap();
+        assert_eq!(unchanged, front);
+        assert_ne!(back, updated);
+        back = updated;
+        assert_eq!(owner.sockets().usage().current(), 2);
+    }
+    assert_eq!(owner.sockets().usage().peak(), 3);
+    owner.stop(StopReason::Deadline).unwrap();
+    assert_eq!(owner.sockets().usage().current(), 0);
 }

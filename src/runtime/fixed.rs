@@ -2,6 +2,7 @@
 
 use std::io::{self, ErrorKind};
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use zeroize::Zeroizing;
 
@@ -35,7 +36,27 @@ pub struct Poll {
     pub inbound_rejection: Option<FrameError>,
 }
 
+/// A control-plane ticket for one live remote. A held Arc prevents address
+/// reuse from making a late result valid for another generation or owner.
+#[derive(Clone)]
+pub struct RemoteEpoch(Arc<()>);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Discarded {
+    pub outbound: usize,
+    pub inbound: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReplaceError {
+    Stopped,
+    Stale,
+    Transport(ErrorKind),
+    Accounting(ComponentError),
+}
+
 struct Live {
+    remote: RemoteEpoch,
     udp: UdpBridge,
     profile: WireProfile,
     normal: bool,
@@ -113,7 +134,7 @@ impl FixedAdapter {
         }
         let udp = UdpBridge::bind(pair.listener, pair.remote, pair.limits)
             .map_err(|e| StartError::Transport(e.kind()))?;
-        let mut sockets = ComponentAccounting::new(2);
+        let mut sockets = ComponentAccounting::new(3);
         sockets.reserve(2).map_err(StartError::Accounting)?;
         sockets
             .apply(Action::Start)
@@ -121,6 +142,7 @@ impl FixedAdapter {
         Ok(Self {
             sockets,
             live: Some(Live {
+                remote: RemoteEpoch(Arc::new(())),
                 udp,
                 profile,
                 normal: mode == Mode::Normal,
@@ -128,6 +150,30 @@ impl FixedAdapter {
                 udp_window: pair.udp_window,
             }),
         })
+    }
+
+    /// Take a ticket before starting DNS or another asynchronous observation.
+    pub fn remote_epoch(&self) -> Option<RemoteEpoch> {
+        self.live.as_ref().map(|live| live.remote.clone())
+    }
+
+    /// Replace the remote for this same profile. The caller must independently
+    /// authorize the endpoint. A connected UDP socket does not prove liveness.
+    pub fn replace_remote(
+        &mut self,
+        observed: &RemoteEpoch,
+        next: Endpoint,
+    ) -> Result<Discarded, ReplaceError> {
+        let live = self.live.as_mut().ok_or(ReplaceError::Stopped)?;
+        if !Arc::ptr_eq(&observed.0, &live.remote.0) {
+            return Err(ReplaceError::Stale);
+        }
+        self.sockets.reserve(1).map_err(ReplaceError::Accounting)?;
+        let result = live.udp.replace_remote(next);
+        self.sockets.release(1).map_err(ReplaceError::Accounting)?;
+        let (outbound, inbound) = result.map_err(|e| ReplaceError::Transport(e.kind()))?;
+        live.remote = RemoteEpoch(Arc::new(()));
+        Ok(Discarded { outbound, inbound })
     }
 
     pub fn sockets(&self) -> &ComponentAccounting {
