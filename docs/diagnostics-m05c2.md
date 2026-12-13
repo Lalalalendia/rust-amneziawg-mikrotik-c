@@ -1,0 +1,9 @@
+# M05C2 — bounded local event and resource accounting
+
+Add two independent owned accounting types under the existing metrics owner. EventCounts uses a fixed array for the seven diagnostic kinds, with no arbitrary label cardinality, queue, timestamp or payload fields. An exact maximum u64 count remains distinguishable from an overflowing count: the latter saturates and records a sticky overflow flag. Recording is explicit and independent of diagnostic filtering and write results. It does not imply that a real event has occurred merely because a type exists.
+
+ResourceUsage is a generic logical ledger for caller-defined units. Its invariants are current <= peak <= limit and remaining = limit - current. Reservations and releases are checked before mutation, including u64 boundaries, and a failed operation leaves all fields unchanged. Releasing units does not lower the recorded peak. This is not an allocator, automatic resource acquisition/release, peak RSS measurement, or an enforcement mechanism on external resources. Integration must reconcile actual acquisition failures and release exactly once.
+
+Both objects use ordinary owned Rust values, without global state, dynamic allocation in their methods, synchronization, unsafe or new dependencies. They deliberately do not require 64-bit atomic instructions. This does not establish support for any specific target architecture or thread-safe shared access. Callers must provide appropriate ownership and synchronization if required.
+
+Seven offline tests cover independent event slots (49 event/slot pairs), exact maximum and sticky overflow, independent snapshots, peaks, extreme arithmetic, empty budgets, and 900 model-checked small reservation/release cases. Existing diagnostic and CLI acceptance stays mandatory. Runtime remains disabled; no network or protocol behavior is added. M05C remains open until integrated lifecycle and observability acceptance.

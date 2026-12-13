@@ -35,7 +35,13 @@ jobs:
       - run: python3 tools/check_config_inventory.py --reference reference
       - run: python3 tools/check_profile_validation.py --reference reference
       - run: python3 tools/check_config_inputs.py --reference reference
+      - run: python3 -m unittest discover -s tools -p 'test_reference_test_manifest.py' -v
       - run: python3 tools/check_crypto_inventory.py --reference reference
+      - run: python3 tools/check_reference_tests.py --reference reference
+      - run: python3 -m unittest discover -s tools -p 'test_reference_surface.py' -v
+      - run: python3 tools/check_reference_surface.py --reference reference
+      - run: python3 -m unittest discover -s tools -p 'test_reference_cli.py' -v
+      - run: python3 tools/check_reference_cli.py --reference reference
       - run: python3 tools/check_cps_admission.py --reference reference
       - run: python3 tools/check_native_shapes.py --reference reference
       - run: make -C reference test

@@ -430,12 +430,7 @@ fn malformed_and_nonprogressing_backend_results_are_bounded() {
     assert_eq!(queue.admit(1, 3, 128, 0), Admit::Accepted);
     let lease = selected(&queue);
     assert_report(submit(&lease, |_, _, _| Ok(0)), 0, 3, End::NoProgress);
-    assert_report(
-        submit(&lease, |_, _, _| Ok(4)),
-        0,
-        3,
-        End::InvalidCount,
-    );
+    assert_report(submit(&lease, |_, _, _| Ok(4)), 0, 3, End::InvalidCount);
     let mut attempts = 0;
     let report = submit(&lease, |_, _, _| {
         attempts += 1;

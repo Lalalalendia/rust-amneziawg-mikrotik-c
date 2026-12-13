@@ -6,3 +6,4 @@ __pycache__/
 *.key
 .env
 /primitive-evidence/
+/function-evidence/
