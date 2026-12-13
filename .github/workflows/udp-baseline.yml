@@ -1,0 +1,38 @@
+name: Portable UDP baseline
+on:
+  pull_request:
+    paths:
+      - 'examples/udp_baseline.rs'
+      - 'src/transport.rs'
+      - 'src/transport/**'
+      - '.github/workflows/udp-baseline.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  loopback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: cargo +1.100.1 build --release --locked --example udp_baseline
+      - name: Verify bidirectional delivery and capture host samples
+        run: |
+          set -euo pipefail
+          mkdir results
+          git rev-parse HEAD > results/revision
+          rustc +1.100.1 -Vv > results/rustc
+          uname -smr > results/platform
+          lscpu >> results/platform
+          /usr/bin/time -f 'user_s=%U sys_s=%S max_rss_kb=%M' -o results/resources \
+            timeout 90 target/release/examples/udp_baseline | tee results/samples.csv
+          cat results/resources
+          test "$(wc -l < results/samples.csv)" = 31
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: udp-loopback
+          path: results/
+          retention-days: 30
