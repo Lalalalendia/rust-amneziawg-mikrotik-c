@@ -31,7 +31,7 @@ pub struct StartupSummary {
     pub adaptive_spin_requested: bool,
 }
 
-/// A complete input snapshot after startup admission. Remaining CPS and
+/// A complete input snapshot after startup admission. Remaining CPS generation and
 /// hardware resolution must succeed before any future runtime constructor.
 pub struct StartupConfig<'a> {
     general: GeneralConfig,

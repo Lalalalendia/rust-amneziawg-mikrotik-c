@@ -36,4 +36,5 @@ jobs:
       - run: python3 tools/check_profile_validation.py --reference reference
       - run: python3 tools/check_config_inputs.py --reference reference
       - run: python3 tools/check_crypto_inventory.py --reference reference
+      - run: python3 tools/check_cps_admission.py --reference reference
       - run: make -C reference test
