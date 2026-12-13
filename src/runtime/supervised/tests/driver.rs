@@ -59,7 +59,10 @@ fn missing_samples_are_not_fabricated_or_replayed() {
     assert_eq!(policy.requests.get(), 1);
     assert_eq!(turn.counts().missing_observations, 1);
     assert_eq!(turn.counts().recovery_handoffs, 0);
-    assert_eq!(lab.service.adapter().addresses().unwrap(), (lab.front, lab.back));
+    assert_eq!(
+        lab.service.adapter().addresses().unwrap(),
+        (lab.front, lab.back)
+    );
 }
 
 #[test]
@@ -105,7 +108,10 @@ fn failed_bind_keeps_old_route_and_retries_only_on_later_sample() {
         turn.step(&mut lab.service, now, &policy).unwrap();
     }
     assert_eq!(turn.counts().failed_handoffs, 1);
-    assert_eq!(lab.service.adapter().addresses().unwrap(), (lab.front, lab.back));
+    assert_eq!(
+        lab.service.adapter().addresses().unwrap(),
+        (lab.front, lab.back)
+    );
     policy.recovery = Some(endpoint(&lab.v4));
     turn.step(&mut lab.service, now + Duration::from_secs(5), &policy)
         .unwrap();
