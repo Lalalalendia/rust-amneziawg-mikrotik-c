@@ -1,0 +1,58 @@
+name: Paired UDP pilot
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/paired-udp.yml'
+      - 'examples/loopback_owner.rs'
+      - 'tools/paired_udp.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  paired:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Lalalalendia/amneziawg-mikrotik-c
+          ref: 299ed4f8fea83c85a96f3096c50a36eda74a0e95
+          path: reference
+          persist-credentials: false
+      - name: Install the reference build toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends musl-tools
+          rustup toolchain install 1.100.1 --profile minimal --target x86_64-unknown-linux-musl
+      - name: Build both implementations
+        run: |
+          set -euo pipefail
+          mkdir results
+          git rev-parse HEAD > results/owner
+          git -C reference rev-parse HEAD > results/reference
+          grep -Fxq 299ed4f8fea83c85a96f3096c50a36eda74a0e95 results/reference
+          make -C reference build CC=musl-gcc VERSION=299ed4f8 BUILD_DIR="$PWD/results"
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo +1.100.1 build --release --locked --target x86_64-unknown-linux-musl --example loopback_owner
+          sha256sum results/awg-proxy target/x86_64-unknown-linux-musl/release/examples/loopback_owner > results/checksums
+          uname -smr > results/host
+          lscpu >> results/host
+          musl-gcc --version >> results/host
+          dpkg-query -W musl musl-dev >> results/host
+          rustc +1.100.1 -Vv >> results/host
+      - name: Check both directions on the same cores
+        run: |
+          set -euo pipefail
+          trap 'cat results/driver' EXIT
+          timeout 150 python3 -u tools/paired_udp.py --reference results/awg-proxy \
+            --rust target/x86_64-unknown-linux-musl/release/examples/loopback_owner 2>results/driver | tee results/samples.csv
+          test "$(wc -l <results/samples.csv)" = 37
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paired-udp
+          path: |
+            results/*
+            !results/awg-proxy
+          retention-days: 30
