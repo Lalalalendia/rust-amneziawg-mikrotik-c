@@ -26,12 +26,39 @@ fn word(bytes: &[u8]) -> Option<u32> {
 }
 
 impl WireProfile {
-    fn type_mask(&self, wire: &[u8]) -> Result<u32, FrameError> {
+    fn type_mask(
+        &self,
+        wire: &[u8],
+        stream: Option<&mut [u8; 16]>,
+    ) -> Result<u32, FrameError> {
         let Some(key) = &self.key else { return Ok(0) };
         let nonce = wire.first_chunk().ok_or(FrameError::UnknownFrame)?;
-        let mut bytes = [0; 4];
-        keystream_at(key, nonce, 0, &mut bytes).map_err(|_| FrameError::Stream)?;
-        Ok(u32::from_le_bytes(bytes))
+        let bytes = stream.ok_or(FrameError::Stream)?;
+        keystream_at(key, nonce, 0, bytes).map_err(|_| FrameError::Stream)?;
+        word(bytes).ok_or(FrameError::Stream)
+    }
+
+    fn decrypt_identified(
+        &self,
+        prefix: &[u8],
+        kind: MessageKind,
+        body: &mut [u8],
+        stream: Option<&[u8; 16]>,
+    ) -> Result<(), FrameError> {
+        // The classifier used the first 12 bytes of this same datagram
+        // as nonce. Reuse its first 16 stream bytes only for transport.
+        // A short prefix and every other kind keep the old crypt path.
+        if kind == MessageKind::Transport
+            && prefix.len() >= 12
+            && let Some(bytes) = stream
+        {
+            let header = body.get_mut(..16).ok_or(FrameError::Size)?;
+            for (byte, mask) in header.iter_mut().zip(bytes) {
+                *byte ^= mask;
+            }
+            return Ok(());
+        }
+        self.crypt(prefix, kind, body)
     }
 
     fn confirms(&self, wire: &[u8], candidate: Match) -> Result<bool, FrameError> {
@@ -53,7 +80,11 @@ impl WireProfile {
         ))
     }
 
-    fn identify(&self, wire: &[u8]) -> Result<Match, FrameError> {
+    fn identify(
+        &self,
+        wire: &[u8],
+        stream: Option<&mut [u8; 16]>,
+    ) -> Result<Match, FrameError> {
         let h4 = self.headers[3];
         if self.padding[3] == 0
             && h4.low == 4
@@ -67,7 +98,7 @@ impl WireProfile {
                 length: wire.len(),
             });
         }
-        let mask = self.type_mask(wire)?;
+        let mask = self.type_mask(wire, stream)?;
         let mut fallback = None;
         for (index, (kind, minimum)) in SHAPES.into_iter().enumerate() {
             let start = self.padding[index];
@@ -109,7 +140,7 @@ impl WireProfile {
         if wire.len() > MAX_FRAME {
             return Err(FrameError::Size);
         }
-        let candidate = self.identify(wire)?;
+        let candidate = self.identify(wire, None)?;
         if candidate.kind != MessageKind::Transport
             || candidate.start != 0
             || candidate.length != wire.len()
@@ -125,15 +156,16 @@ impl WireProfile {
         if wire.len() > MAX_FRAME {
             return Err(FrameError::Size);
         }
+        let mut stream = self.key.as_ref().map(|_| Zeroizing::new([0; 16]));
         let Match {
             kind,
             start,
             length,
-        } = self.identify(wire)?;
+        } = self.identify(wire, stream.as_deref_mut())?;
         let body = output.get_mut(..length).ok_or(FrameError::Size)?;
         let (prefix, rest) = wire.split_at(start);
         body.copy_from_slice(&rest[..length]);
-        if let Err(error) = self.crypt(prefix, kind, body) {
+        if let Err(error) = self.decrypt_identified(prefix, kind, body, stream.as_deref()) {
             body.zeroize();
             return Err(error);
         }
@@ -145,3 +177,6 @@ impl WireProfile {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;
