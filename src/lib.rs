@@ -7,6 +7,7 @@ pub mod config;
 pub mod crypto;
 pub mod metrics;
 pub mod protocol;
+pub mod runtime;
 
 /// Emit the existing fail-closed startup diagnostic through a supplied writer.
 pub fn write_startup_refusal(output: &mut impl std::io::Write) -> std::io::Result<()> {
