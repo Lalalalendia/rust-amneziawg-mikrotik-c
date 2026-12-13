@@ -12,6 +12,16 @@ COUNTS = re.compile(
 )
 
 
+def require_positive_controls(out):
+    version = subprocess.check_output(["valgrind", "--version"], text=True).strip()
+    control = json.loads((out / "allocation-report.json").read_text(encoding="utf-8"))
+    positive = [row for row in control["results"] if row["control"]]
+    if (control["tool"] != version or len(positive) != 2 or control["failures"]
+            or not all(row["passed"] for row in positive)):
+        raise SystemExit("Require successful same-version primitive allocation controls")
+    return version
+
+
 def observe(executable, language, case, count, logs):
     operation, size = case
     log = logs / f"{language}-{operation}-{size}-{count}.txt"
