@@ -9,6 +9,7 @@ pub mod dns;
 pub mod metrics;
 pub mod protocol;
 pub mod runtime;
+pub mod session;
 pub mod transport;
 
 /// Emit the existing fail-closed startup diagnostic through a supplied writer.
