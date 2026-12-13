@@ -287,7 +287,9 @@ fn churn(name: &str, count: usize, bytes: usize, rounds: usize) -> ChurnSamples 
             b.verify(&receivers[(generation % 2) as usize]);
             result.delivery.push(start.elapsed().as_nanos());
             result.old += usize::from(generation == i as u64);
-            result.publication.push(done_rx.recv_timeout(TIMEOUT).unwrap());
+            result
+                .publication
+                .push(done_rx.recv_timeout(TIMEOUT).unwrap());
         }
         controller.join().unwrap();
     });
