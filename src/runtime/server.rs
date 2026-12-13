@@ -9,7 +9,7 @@ use crate::protocol::native::NativeMessage;
 use crate::protocol::wire::{Conversion, FrameError, ServerCodecs};
 use crate::session::delivery::{Delivery, Target as DeliveryTarget};
 use crate::session::ingress::{Binding, Ingress, Target as IngressTarget};
-use crate::session::{Route, SessionError, Sessions, Ticket};
+use crate::session::{PendingToken, Route, SessionError, Sessions, Ticket};
 
 #[cfg(test)]
 mod tests;
@@ -40,6 +40,7 @@ impl From<FrameError> for ServerError {
 pub enum ClientApproval {
     Initiation,
     Transport(Binding),
+    Handshake(PendingToken),
 }
 
 /// The approved native bytes and encoded output stay borrowed for the
@@ -93,6 +94,7 @@ impl ServerCore {
         let target = match approve(&message, source).ok_or(ServerError::Declined)? {
             ClientApproval::Initiation => IngressTarget::Initiation(source),
             ClientApproval::Transport(binding) => IngressTarget::Transport { binding, source },
+            ClientApproval::Handshake(pending) => IngressTarget::Handshake { pending, source },
         };
         Ok(self.sessions.plan_approved_ingress(message, target, now)?)
     }
@@ -147,6 +149,20 @@ impl ServerCore {
     ) -> Option<(Route, &'wire [u8])> {
         let route = self.sessions.resolve_delivery(&plan.delivery, now)?;
         Some((route, plan.wire))
+    }
+
+    /// Report a successful initiation send by the eventual socket owner.
+    /// This API does not itself send or prove that a datagram was delivered.
+    pub fn confirm_initiation_sent(
+        &mut self,
+        plan: &Prepared<'_, '_>,
+        now: Instant,
+    ) -> Result<PendingToken, ServerError> {
+        Ok(self.sessions.confirm_initiation_sent(&plan.delivery, now)?)
+    }
+
+    pub fn capture_pending(&self, peer: u8, server: u32, now: Instant) -> Option<PendingToken> {
+        self.sessions.capture_pending(peer, server, now)
     }
 
     pub fn expire(&mut self, now: Instant) -> usize {

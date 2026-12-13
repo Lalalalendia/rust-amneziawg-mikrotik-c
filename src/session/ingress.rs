@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use super::{Route, SessionError, Sessions, Ticket, index, valid};
+use super::{PendingToken, Route, SessionError, Sessions, Ticket, index, valid};
 use crate::protocol::native::{NativeHeader, NativeMessage};
 
 /// Snapshot an exact established reverse binding. The trusted caller must
@@ -19,7 +19,14 @@ pub struct Binding {
 #[derive(Clone, Copy)]
 pub enum Target {
     Initiation(Route),
-    Transport { binding: Binding, source: Route },
+    Transport {
+        binding: Binding,
+        source: Route,
+    },
+    Handshake {
+        pending: PendingToken,
+        source: Route,
+    },
 }
 
 /// Borrowed decoded packet and the generation that admitted it. It is not
@@ -29,6 +36,7 @@ pub struct Ingress<'a> {
     ticket: Ticket,
     revision: u64,
     planned_at: Instant,
+    pending: Option<PendingToken>,
 }
 
 impl Ingress<'_> {
@@ -118,23 +126,28 @@ impl Sessions {
     }
 
     /// The caller independently approves the exact decoded message, source,
-    /// peer and profile before invoking this API. Only client initiation and
-    /// established client transport are admitted in this stage. Responses to
-    /// server-initiated handshakes and client cookies need separate tracking.
+    /// peer and profile before invoking this API. A response or cookie to
+    /// a server-initiated handshake requires its exact pending token.
     pub fn plan_approved_ingress<'a>(
         &mut self,
         native: NativeMessage<'a>,
         target: Target,
         now: Instant,
     ) -> Result<Ingress<'a>, SessionError> {
-        let ticket = match (native.header(), target) {
+        let (ticket, pending) = match (native.header(), target) {
             (NativeHeader::Initiation { sender }, Target::Initiation(route)) => {
-                self.admit_initiation(sender, route, now)?
+                (self.admit_initiation(sender, route, now)?, None)
             }
             (
                 NativeHeader::Transport { receiver, counter },
                 Target::Transport { binding, source },
-            ) => self.admit_transport(binding, source, receiver, counter, now)?,
+            ) => (
+                self.admit_transport(binding, source, receiver, counter, now)?,
+                None,
+            ),
+            (header, Target::Handshake { pending, source }) => {
+                self.admit_pending(header, pending, source, now)?
+            }
             _ => return Err(SessionError::Invalid),
         };
         let entry = self.current_entry(ticket, now)?;
@@ -143,6 +156,7 @@ impl Sessions {
             ticket,
             revision: entry.binding_revision,
             planned_at: now,
+            pending,
         })
     }
 
@@ -152,6 +166,9 @@ impl Sessions {
         let entry = self.current_entry(plan.ticket, now).ok()?;
         if now < plan.planned_at || entry.binding_revision != plan.revision {
             return None;
+        }
+        if let Some(token) = plan.pending {
+            self.pending_current(token, now).ok()?;
         }
         Some(entry.route)
     }

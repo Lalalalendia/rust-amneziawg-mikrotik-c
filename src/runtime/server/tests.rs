@@ -6,6 +6,7 @@ use crate::session::delivery::Target;
 use crate::session::{Route, SessionError, Ticket};
 
 mod fixtures;
+mod handshakes;
 use fixtures::{TTL, client, core, data, encode, handshake};
 
 fn route(peer: u8, profile: u8, address: &str) -> Route {
