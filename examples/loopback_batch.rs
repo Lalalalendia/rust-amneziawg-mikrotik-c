@@ -4,6 +4,10 @@
 mod gso;
 
 #[cfg(target_os = "linux")]
+#[path = "loopback_batch/gro.rs"]
+mod gro;
+
+#[cfg(target_os = "linux")]
 mod linux {
     use std::collections::BTreeMap;
     use std::io::{self, ErrorKind};
@@ -211,6 +215,7 @@ mod linux {
     struct MappedBatch<const N: usize> {
         input: Batch<N>,
         output: Batch<N>,
+        gro: Option<super::gro::Reader>,
     }
 
     impl<const N: usize> MappedBatch<N> {
@@ -218,6 +223,7 @@ mod linux {
             Self {
                 input: Batch::new(),
                 output: Batch::new(),
+                gro: None,
             }
         }
 
@@ -226,17 +232,8 @@ mod linux {
             let count = self.input.end - self.input.head;
             for (index, i) in (self.input.head..self.input.end).enumerate() {
                 let input = &self.input.slots[i][..self.input.lengths[i]];
-                let output = &mut self.output.slots[index][..CAP];
-                let frame = if encode {
-                    profile.encode(input, output, CAP)
-                } else {
-                    profile.decode(input, output)
-                }
-                .map_err(|_| ErrorKind::InvalidData)?;
-                if frame.prelude_required || frame.length > CAP {
-                    return Err(ErrorKind::InvalidData.into());
-                }
-                self.output.lengths[index] = frame.length;
+                self.output.lengths[index] =
+                    convert_packet(profile, encode, input, &mut self.output.slots[index][..CAP])?;
             }
             // Publish only after every conversion succeeds; on error the
             // experiment terminates without transmitting a partial batch.
@@ -256,9 +253,26 @@ mod linux {
         ) -> io::Result<(usize, usize)> {
             let mut received = 0;
             if self.output.empty() {
-                received = self.input.receive(from)?;
-                if received != 0 {
-                    self.convert(profile, encode)?;
+                if let Some(reader) = &mut self.gro {
+                    let output = &mut self.output;
+                    let (count, admitted) = reader.map::<N>(from, |index, packet| {
+                        output.lengths[index] = convert_packet(
+                            profile,
+                            encode,
+                            packet,
+                            &mut output.slots[index][..CAP],
+                        )?;
+                        Ok(())
+                    })?;
+                    received = count;
+                    output.admitted = admitted;
+                    output.head = 0;
+                    output.end = count;
+                } else {
+                    received = self.input.receive(from)?;
+                    if received != 0 {
+                        self.convert(profile, encode)?;
+                    }
                 }
             }
             Ok((received, self.output.transmit(to)?))
@@ -284,6 +298,24 @@ mod linux {
         ) -> io::Result<usize> {
             drain_ready_batches::<N>(|| self.step_counts(from, to, profile, encode))
         }
+    }
+
+    fn convert_packet(
+        profile: &WireProfile,
+        encode: bool,
+        input: &[u8],
+        output: &mut [u8],
+    ) -> io::Result<usize> {
+        let frame = if encode {
+            profile.encode(input, output, CAP)
+        } else {
+            profile.decode(input, output)
+        }
+        .map_err(|_| ErrorKind::InvalidData)?;
+        if frame.prelude_required || frame.length > CAP {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        Ok(frame.length)
     }
 
     // The hot path holds one slot from receive through successful send.
@@ -406,6 +438,15 @@ mod linux {
         let requested = std::env::var("AWG_TEST_BATCH_DEPTH");
         let gso = std::env::var_os("AWG_TEST_BATCH_GSO").is_some();
         let report = std::env::var_os("AWG_TEST_BATCH_REPORT").is_some();
+        let gro = match std::env::var("AWG_TEST_BATCH_GRO") {
+            Ok(value) if value == "0" => Some(false),
+            Ok(value) if value == "1" => Some(true),
+            Err(std::env::VarError::NotPresent) => None,
+            _ => return Err(ErrorKind::InvalidInput.into()),
+        };
+        if gro.is_some() && (gso || !report) {
+            return Err(ErrorKind::InvalidInput.into());
+        }
         if inplace {
             if gso || report || !matches!(requested, Err(std::env::VarError::NotPresent)) {
                 return Err(ErrorKind::InvalidInput.into());
@@ -418,15 +459,15 @@ mod linux {
             Err(_) => return Err(ErrorKind::InvalidInput.into()),
         };
         let drain = std::env::var_os("AWG_TEST_BATCH_DRAIN").is_some();
-        if drain && (depth != SLOTS || gso || report) {
+        if drain && (depth != SLOTS || gso || report || gro.is_some()) {
             return Err(ErrorKind::InvalidInput.into());
         }
         match depth {
-            1 => run_mapped_depth::<1>(local, remote, &profile, drain, gso),
-            4 => run_mapped_depth::<4>(local, remote, &profile, drain, gso),
-            8 => run_mapped_depth::<8>(local, remote, &profile, drain, gso),
-            16 => run_mapped_depth::<16>(local, remote, &profile, drain, gso),
-            32 => run_mapped_depth::<32>(local, remote, &profile, drain, gso),
+            1 => run_mapped_depth::<1>(local, remote, &profile, drain, gso, gro),
+            4 => run_mapped_depth::<4>(local, remote, &profile, drain, gso, gro),
+            8 => run_mapped_depth::<8>(local, remote, &profile, drain, gso, gro),
+            16 => run_mapped_depth::<16>(local, remote, &profile, drain, gso, gro),
+            32 => run_mapped_depth::<32>(local, remote, &profile, drain, gso, gro),
             _ => Err(ErrorKind::InvalidInput.into()),
         }
     }
@@ -448,11 +489,16 @@ mod linux {
         profile: &WireProfile,
         drain: bool,
         gso: bool,
+        gro: Option<bool>,
     ) -> io::Result<()> {
         let mut outbound = MappedBatch::<N>::new();
         let mut inbound = MappedBatch::<N>::new();
         outbound.output.gso_enabled = gso;
         inbound.output.gso_enabled = gso;
+        if let Some(enabled) = gro {
+            outbound.gro = Some(super::gro::Reader::new(local, enabled)?);
+            inbound.gro = Some(super::gro::Reader::new(remote, enabled)?);
+        }
         let stop = super::gso::report_stop()?;
         if stop.is_some() {
             outbound.output.counters = Some(super::gso::Counters::default());
@@ -473,9 +519,13 @@ mod linux {
                 wait_readable(local, remote)?;
             }
         }
-        for (direction, output) in [("outbound", &outbound.output), ("inbound", &inbound.output)] {
+        for (direction, batch) in [("outbound", &outbound), ("inbound", &inbound)] {
+            let output = &batch.output;
             if let Some(stats) = &output.counters {
                 stats.report(direction, output.end - output.head);
+            }
+            if let Some(reader) = &batch.gro {
+                reader.report(direction);
             }
         }
         Ok(())
@@ -538,6 +588,7 @@ mod linux {
         if std::env::var_os("AWG_TEST_BATCH_DEPTH").is_some()
             || std::env::var_os("AWG_TEST_BATCH_GSO").is_some()
             || std::env::var_os("AWG_TEST_BATCH_REPORT").is_some()
+            || std::env::var_os("AWG_TEST_BATCH_GRO").is_some()
         {
             return Err(ErrorKind::InvalidInput.into());
         }
@@ -680,6 +731,48 @@ mod linux {
             check_depth::<8>();
             check_depth::<16>();
             check_depth::<32>();
+        }
+
+        #[test]
+        fn gro_reader_maps_each_native_datagram_without_copying_into_input_slots() {
+            let sender = UdpSocket::bind(local(0)).unwrap();
+            let sink = UdpSocket::bind(local(0)).unwrap();
+            sink.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+            let input = socket(0, sender.local_addr().unwrap().port()).unwrap();
+            let output = socket(0, sink.local_addr().unwrap().port()).unwrap();
+            sender.connect(input.local_addr().unwrap()).unwrap();
+            let profile = test_profile();
+            let mut batch = MappedBatch::<4>::new();
+            batch.gro = Some(super::super::gro::Reader::new(&input, true).unwrap());
+            let slots = std::array::from_fn::<_, 5, _>(|i| native_packet(i as u64));
+            let lengths = [64, 64, 64, 64, 32];
+            let mut gso = true;
+            let result = super::super::gso::try_send(&sender, &slots, &lengths, &mut gso, None);
+            match result.unwrap() {
+                Some(5) => {}
+                None => {
+                    for (slot, &length) in slots.iter().zip(&lengths) {
+                        sender.send(&slot[..length]).unwrap();
+                    }
+                }
+                other => panic!("unexpected send result: {other:?}"),
+            }
+            let deadline = Instant::now() + Duration::from_secs(1);
+            let mut sent = 0;
+            while sent < slots.len() && Instant::now() < deadline {
+                let (_, count) = batch.step_counts(&input, &output, &profile, true).unwrap();
+                sent += count;
+            }
+            assert_eq!(sent, slots.len());
+            assert!(batch.input.slots.iter().flatten().all(|&byte| byte == 0));
+            let mut wire = [0; 64];
+            let mut restored = [0; 64];
+            for (slot, &length) in slots.iter().zip(&lengths) {
+                let size = sink.recv(&mut wire).unwrap();
+                assert_eq!(size, length);
+                let decoded = profile.decode(&wire[..size], &mut restored).unwrap();
+                assert_eq!(&restored[..decoded.length], &slot[..length]);
+            }
         }
 
         #[test]

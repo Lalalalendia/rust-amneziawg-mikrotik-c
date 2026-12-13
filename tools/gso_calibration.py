@@ -105,8 +105,10 @@ def matched(offered_a, offered_b, target, direct_ok):
             and abs(offered_b / offered_a - 1) <= 0.02)
 
 
-def compare_rows(rows, healthy, drift, hz, path):
+def compare_rows(rows, healthy, drift, hz, path, pair_map=None):
     """Report each repeat, including unmatched cases; never filter raw data."""
+    if pair_map is None:
+        pair_map = {"c_plain": "c_gso", "plain_8": "gso_8", "plain_16": "gso_16"}
     keys = ("sample", "backend", "direction", "bytes", "target_pps")
     lookup = {tuple(row[k] for k in keys): row for row in rows}
     pairs = count = 0
@@ -118,9 +120,9 @@ def compare_rows(rows, healthy, drift, hz, path):
                          "loss_off_pct", "loss_on_pct", "cpu_off_ns", "cpu_on_ns"))
         for key, off in sorted(lookup.items()):
             sample, backend, direction, size, target = key
-            if backend not in ("c_plain", "plain_8", "plain_16"):
+            if backend not in pair_map:
                 continue
-            on_backend = "c_gso" if backend == "c_plain" else backend.replace("plain_", "gso_")
+            on_backend = pair_map[backend]
             on = lookup[(sample, on_backend, direction, size, target)]
             data = []
             for row in (off, on):

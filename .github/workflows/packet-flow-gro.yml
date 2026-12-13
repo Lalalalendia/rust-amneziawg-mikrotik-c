@@ -1,0 +1,157 @@
+name: Packet flow GRO
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/packet-flow-gro.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  protected:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Lalalalendia/amneziawg-mikrotik-c
+          ref: 299ed4f8fea83c85a96f3096c50a36eda74a0e95
+          path: reference
+          persist-credentials: false
+      - name: Install pinned toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends musl-tools
+          rustup toolchain install 1.100.1 --profile minimal --target x86_64-unknown-linux-musl
+      - name: Check GRO/GSO helpers and counter parsers
+        run: |
+          cargo +1.100.1 test --locked --example loopback_batch
+          python3 -m unittest discover -s tools -p 'test_gso*.py'
+          python3 -m unittest discover -s tools -p 'test_gro_report.py'
+      - name: Build frozen reference and fixture verifier
+        run: |
+          mkdir results
+          python3 tools/packet_flow_topology.py
+          python3 tools/packet_flow_topology.py --snapshot > results/cpu-before.json
+          git rev-parse HEAD > results/owner
+          git -C reference rev-parse HEAD > results/reference
+          grep -Fxq 299ed4f8fea83c85a96f3096c50a36eda74a0e95 results/reference
+          make -C reference build CC=musl-gcc VERSION=299ed4f8 BUILD_DIR="$PWD/results"
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo +1.100.1 build --release --locked --target x86_64-unknown-linux-musl --example loopback_owner --example loopback_batch
+          musl-gcc -static -O2 -flto -std=c11 -D_GNU_SOURCE -DAWG_PROTECTED_FIXTURES -Wall -Wextra -Werror -pthread \
+            -I reference/src tests/reference/native_udp_load.c \
+            reference/src/{blake2s,chacha20,cps,transform,fastrand,base64,log}.c -o /tmp/protected_udp_load
+          sha256sum /tmp/protected_udp_load results/awg-proxy target/x86_64-unknown-linux-musl/release/examples/loopback_owner target/x86_64-unknown-linux-musl/release/examples/loopback_batch > results/checksums
+          uname -smr > results/host
+          lscpu >> results/host
+          lscpu -e=CPU,CORE,SOCKET,NODE,ONLINE >> results/host
+          musl-gcc --version >> results/host
+          rustc +1.100.1 -Vv >> results/host
+      - name: Measure GRO receive only
+        run: |
+          set -euo pipefail
+          trap 'cat results/driver' EXIT
+          for profile in fixed_pad range_hp; do
+            timeout 1500 python3 -u tools/protected_udp_open_loop.py \
+              --reference results/awg-proxy \
+              --rust target/x86_64-unknown-linux-musl/release/examples/loopback_owner \
+              --batch target/x86_64-unknown-linux-musl/release/examples/loopback_batch \
+              --helper /tmp/protected_udp_load --profile "$profile" --gro-sweep \
+              --offload-stats "results/offload-$profile.csv" \
+              --gro-stats "results/gro-$profile.csv" \
+              --rate-plan "results/rates-$profile.csv" \
+              --calibration "results/direct-$profile.csv" 2>>results/driver | tee "results/samples-$profile.csv"
+          done
+          python3 - <<'PY'
+          import csv
+          import sys
+          from pathlib import Path
+          from itertools import product
+          sys.path.insert(0, 'tools')
+          from gso_calibration import read_plan, compare_rows
+          profiles = ('fixed_pad', 'range_hp')
+          for profile in profiles:
+              rate_keys, healthy, drift, hz = read_plan(
+                  Path(f'results/direct-{profile}.csv'),
+                  Path(f'results/rates-{profile}.csv'), (64, 1400))
+              expected = {(*base, *rate) for base in product(
+                  ('0', '1', '2'), ('c_plain', 'c_gro', 'plain_8', 'recvmsg_8', 'gro_8'),
+                  ('outbound', 'inbound')) for rate in rate_keys}
+              assert len(expected) == 180
+              with open(f'results/samples-{profile}.csv') as stream:
+                  rows = list(csv.DictReader(stream))
+              keys = set()
+              for row in rows:
+                  key = tuple(row[k] for k in ('sample','backend','direction','bytes','target_pps'))
+                  assert key not in keys
+                  keys.add(key)
+                  n = {k:int(v) for k,v in row.items() if k not in ('backend','direction')}
+                  assert n['planned'] == 2 * n['target_pps']
+                  assert n['attempted'] + n['skipped_slots'] == n['planned']
+                  assert n['accepted'] + n['sender_rejected'] == n['attempted']
+                  assert n['received'] + n['loss'] == n['accepted']
+                  assert 0 < n['received'] and n['tail_received'] <= n['received']
+                  assert n['sender_elapsed_ns'] > 0 and n['owner_window_ns'] > 0
+                  assert n['owner_udp_sockets'] >= 0
+                  for field in ('owner_rx_drop_delta','receiver_rx_drop_delta','unattributed_loss'):
+                      assert n[field] >= -1
+                  if n['unattributed_loss'] >= 0:
+                      assert n['owner_rx_drop_delta'] >= 0 and n['receiver_rx_drop_delta'] >= 0
+                      assert n['loss'] == n['owner_rx_drop_delta'] + n['receiver_rx_drop_delta'] + n['unattributed_loss']
+              assert keys == expected
+              matched, pairs = compare_rows(rows, healthy, drift, hz,
+                                            Path(f'results/matches-{profile}.csv'),
+                                            {'c_plain': 'c_gro', 'plain_8': 'recvmsg_8',
+                                             'recvmsg_8': 'gro_8'})
+              assert pairs == 108
+              print(f'{profile}: {matched}/{pairs} paired repetitions met offered-load and calibration gates')
+              with open(f'results/offload-{profile}.csv') as stream:
+                  stats = list(csv.DictReader(stream))
+              expected_stats = {(*key, direction) for key in expected
+                                if key[1].startswith(('plain_', 'recvmsg_', 'gro_'))
+                                for direction in ('outbound', 'inbound')}
+              actual = set()
+              for row in stats:
+                  key = tuple(row[k] for k in ('sample','backend','load_direction','bytes','target_pps','direction'))
+                  assert key not in actual
+                  actual.add(key)
+                  n = {k:int(row[k]) for k in ('attempts','gso_calls','gso_segments','retries','fallbacks','ordinary_calls','ordinary_packets','pending')}
+                  assert n['attempts'] == n['gso_calls'] + n['retries'] + n['fallbacks']
+                  assert all(v >= 0 for v in n.values())
+                  assert n['attempts'] == n['gso_segments'] == 0
+              assert actual == expected_stats
+              with open(f'results/gro-{profile}.csv') as stream:
+                  rx = list(csv.DictReader(stream))
+              expected_rx = {(*key, direction) for key in expected
+                             if key[1] in ('recvmsg_8', 'gro_8')
+                             for direction in ('outbound', 'inbound')}
+              actual_rx = set()
+              for row in rx:
+                  key = tuple(row[k] for k in ('sample','backend','load_direction','bytes','target_pps','direction'))
+                  assert key not in actual_rx
+                  actual_rx.add(key)
+                  n = {k:int(row[k]) for k in ('enabled','calls','messages','aggregates','segments','mapped','pending','peak')}
+                  assert n['mapped'] + n['pending'] == n['segments']
+                  assert n['messages'] <= n['calls']
+                  if row['backend'] == 'recvmsg_8':
+                      assert n['enabled'] == n['aggregates'] == 0
+              assert actual_rx == expected_rx
+              print(f'{profile}: {len(rx)} GRO counter reports validated')
+              print(f'{profile}: {len(stats)} directional counter reports validated')
+              print(f'{profile}: {len(rows)} samples and 20 direct controls validated')
+          PY
+      - name: Record final guest CPU observations
+        if: always()
+        run: |
+          mkdir -p results
+          python3 tools/packet_flow_topology.py --snapshot > results/cpu-after.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: packet-flow-gro
+          path: |
+            results/*
+            !results/awg-proxy
+          retention-days: 30
