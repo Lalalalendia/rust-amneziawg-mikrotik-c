@@ -52,13 +52,17 @@ jobs:
           readelf -h -l -d -A "$binary" >oci-evidence/elf.txt
           if grep -Eq 'INTERP|NEEDED' oci-evidence/elf.txt; then exit 1; fi
           tmp="$(mktemp -d)"
-          trap 'rm -rf "$tmp"' EXIT
+          trap 'sudo -n rm -rf -- "$tmp"' EXIT
           python3 tools/oci_archive.py --target "$TARGET" --binary "$binary" \
             --epoch "$(git show -s --format=%ct HEAD)" \
             --output "$tmp/image.tar.gz" --report oci-evidence/archive.json
           gzip -dc "$tmp/image.tar.gz" >"$tmp/image.tar"
-          skopeo copy --preserve-digests "oci-archive:$tmp/image.tar:development" \
+          # Skopeo's OCI archive extractor restores numeric ownership (root).
+          # Only locally generated, nonexecuted archives are handled here.
+          mkdir "$tmp/copied"
+          sudo -n skopeo copy --preserve-digests "oci-archive:$tmp/image.tar:development" \
             "dir:$tmp/copied" | tee oci-evidence/skopeo-copy.txt
+          sudo -n chown -R -- "$(id -u):$(id -g)" "$tmp/copied"
           python3 tools/verify_oci_copy.py --report oci-evidence/archive.json \
             --copied "$tmp/copied" | tee oci-evidence/verification.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
