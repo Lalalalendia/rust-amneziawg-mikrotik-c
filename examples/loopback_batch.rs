@@ -354,11 +354,7 @@ mod linux {
         Ok(())
     }
 
-    fn run_inplace(
-        local: &UdpSocket,
-        remote: &UdpSocket,
-        profile: &WireProfile,
-    ) -> io::Result<()> {
+    fn run_inplace(local: &UdpSocket, remote: &UdpSocket, profile: &WireProfile) -> io::Result<()> {
         let mut outbound = InPlaceBatch::new();
         let mut inbound = InPlaceBatch::new();
         let start = Instant::now();
@@ -512,13 +508,23 @@ mod linux {
                 native[..4].copy_from_slice(&4u32.to_le_bytes());
                 for length in 32..=CAP {
                     let mut packet = native;
-                    let encoded = profile.encode(&native[..length], &mut expected, CAP).unwrap();
+                    let encoded = profile
+                        .encode(&native[..length], &mut expected, CAP)
+                        .unwrap();
                     assert_eq!(encoded.length, length);
-                    assert!(profile.try_encode_transport_in_place(&mut packet[..length]).unwrap());
+                    assert!(
+                        profile
+                            .try_encode_transport_in_place(&mut packet[..length])
+                            .unwrap()
+                    );
                     assert_eq!(&packet[..length], &expected[..length]);
                     let decoded = profile.decode(&expected[..length], &mut native).unwrap();
                     assert_eq!(decoded.length, length);
-                    assert!(profile.try_decode_transport_in_place(&mut packet[..length]).unwrap());
+                    assert!(
+                        profile
+                            .try_decode_transport_in_place(&mut packet[..length])
+                            .unwrap()
+                    );
                     assert_eq!(&packet[..length], &native[..length]);
                 }
             }
@@ -530,12 +536,20 @@ mod linux {
             handshake[..4].copy_from_slice(&1u32.to_le_bytes());
             let original = handshake;
             let profile = test_profile();
-            assert!(!profile.try_encode_transport_in_place(&mut handshake).unwrap());
+            assert!(
+                !profile
+                    .try_encode_transport_in_place(&mut handshake)
+                    .unwrap()
+            );
             assert_eq!(handshake, original);
             let mut wire = [0; CAP];
             let encoded = profile.encode(&handshake, &mut wire, CAP).unwrap();
             let saved = wire;
-            assert!(!profile.try_decode_transport_in_place(&mut wire[..encoded.length]).unwrap());
+            assert!(
+                !profile
+                    .try_decode_transport_in_place(&mut wire[..encoded.length])
+                    .unwrap()
+            );
             assert_eq!(wire, saved);
             for profile in [
                 profile_with(&[("AWG_S4", "16")]),
@@ -543,8 +557,16 @@ mod linux {
             ] {
                 let mut packet = native_packet(1);
                 let before = packet;
-                assert!(!profile.try_encode_transport_in_place(&mut packet).unwrap());
-                assert!(!profile.try_decode_transport_in_place(&mut packet).unwrap());
+                assert!(
+                    !profile
+                        .try_encode_transport_in_place(&mut packet)
+                        .unwrap()
+                );
+                assert!(
+                    !profile
+                        .try_decode_transport_in_place(&mut packet)
+                        .unwrap()
+                );
                 assert_eq!(packet, before);
             }
         }
