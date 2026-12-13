@@ -1,0 +1,95 @@
+reference=299ed4f8fea83c85a96f3096c50a36eda74a0e95
+Linux 6.18.64 x86_64
+cc (Debian 14.2.0-19) 14.2.0
+1028624
+07bc9a9cb3d3bc223fd2b7b4736066dd0ead60ecc51caba5cc23d39104f9a293
+=== stress tests ===
+          (sent=10000, recv=10000, loss=0.00%)
+  PASS  normal_burst
+          (c2s: 5000/5000, s2c: 5000/5000, loss=0.00%/0.00%)
+  PASS  reverse_bidirectional
+          (total: 10000/10000, loss=0.00%, client_recv=400, routing: OK)
+  PASS  server_multiclient
+          (delivered: 1/1)
+  PASS  server_rekey
+          (reply at new port: yes, at old port: no)
+          (after the old port's copy: reply at new: yes, at old: no)
+  PASS  server_client_moves
+          (valid: 8/8, corrupted: 0)
+  PASS  concurrent_handshakes
+          100K: 100000/100000 loss=0.00%  257.2K pkt/s (49 MB/s)  RSS: 1684→1684KB (Δ+0KB)
+           1M: 1000000/1000000 loss=0.00%  259.6K pkt/s (50 MB/s)  RSS: 1684→1684KB (Δ+0KB)
+           5M: 5000000/5000000 loss=0.00%  262.5K pkt/s (50 MB/s)  RSS: 1684→1684KB (Δ+0KB)
+          throughput 5M/100K: 102%
+          memory: base=1684KB final=1684KB (Δ+0KB)
+  PASS  scale
+          (GSO connected: sent 4 segments, received 4)
+  PASS  gso_connected
+          c2s: 5000/5000 (0.00% loss, 0.021s)  s2c: 5000/5000 (0.00% loss, 0.022s)
+  PASS  gro_bidirectional
+          packet size: 1400 bytes,  count: 500000
+          c2s(upload):    3355.8 Mbit/s  (500000/500000, loss=0.00%)
+          s2c(download):  3508.7 Mbit/s  (500000/500000, loss=0.00%)
+          parity: 96%
+  PASS  throughput_benchmark
+          (primary inits=12, fallback inits=8, order primary->fallback=yes)
+  PASS  s2s_fallback
+          (c2s sent=5000, recv=5000, loss=0.00%)
+  PASS  v3_header_protection
+          (inits=8, padded=8, longest=486)
+  PASS  v31_random_trailers
+WARN: set the WireGuard interface MTU to 1408 or lower: remote is IPv6 (header 20 bytes longer than IPv4)
+          (c2s over IPv6: sent=2500, recv=2500)
+  PASS  ipv6_remote
+          (IPv6 init after 200ms)
+WARN: set the WireGuard interface MTU to 1408 or lower: remote is IPv6 (header 20 bytes longer than IPv4)
+          (after switch: v6=200, v4=0)
+  PASS  happy_eyeballs
+          (waiting out the 15s probe deadline...)
+          (after deadline: v4=50, v6 transport=0, v6 probe=1)
+  PASS  he_both_silent_keeps_primary
+          (waiting out the 15s window with both silent...)
+          (IPv6 answered a replay on attempt 0)
+WARN: set the WireGuard interface MTU to 1408 or lower: remote is IPv6 (header 20 bytes longer than IPv4)
+          (after the late answer: v4=0, v6=40)
+  PASS  he_late_answer_wins
+          (round 1, start on IPv4: v4=30 v6=0)
+WARN: set the WireGuard interface MTU to 1408 or lower: remote is IPv6 (header 20 bytes longer than IPv4)
+          (round 2, switched to IPv6: v6=30)
+          (round 3, back to IPv4: v4=30)
+          (round 4, switched to IPv6: v6=30)
+  PASS  he_family_switch_matrix
+          (IPv6 led the dial, v4 saw 0)
+WARN: set the WireGuard interface MTU to 1408 or lower: remote is IPv6 (header 20 bytes longer than IPv4)
+  PASS  he_learned_preference_leads
+WARN: set the WireGuard interface MTU to 1408 or lower: remote is IPv6 (header 20 bytes longer than IPv4)
+  PASS  he_empty_state_file_writes_nothing
+          (reconnects=4, resolves=5)
+  PASS  dns_resolve_before_each_connect
+          (no ICMP anywhere: reconnects=3, family resets=3)
+  PASS  watchdog_reconnects_without_icmp
+          (remote moved to 127.0.0.2, waiting for the run to follow)
+          (packets at the new address: 3)
+  PASS  remote_address_moves
+WARN: set the WireGuard interface MTU to 1408 or lower: clients reach this proxy over IPv6 (header 20 bytes longer than IPv4)
+          (WG init seen: v6-client=1, v4-client=1)
+          (routed back: v6=50, v4=50 of 50 each, misrouted=0)
+  PASS  server_listen6
+          (client port=59455, proxy source port=52083)
+  PASS  default_src_port_is_ephemeral
+          (8 restarts landed on 3 of 4 ports)
+          (dead port first, tunnel up after 20 s, hops=1)
+  PASS  port_set_hop
+          (kept port 57421 through 4 restarts; silent, moved to 53059 in 20 s)
+  PASS  warp_keeps_endpoint
+          (moves=3 answered=2 silent=1 unkept=0)
+  PASS  port_rotate_idle
+  PASS  port_rotate_volume
+          (moves=15 answered=10 back=4 refused=1 redial=0 dead_hits=16 replays=0 sent=150 echoed=150 got=150 stragglers=10 got=10 fd 13->13 rss 1696->1708 KB sanitizer=0)
+  PASS  port_rotate_soak
+          (soft=3 quiet=0 answered=1 back=2 forced=3 | sent=11250 taken=11250 replays=0 dead_hits=1502 endpoint_moves=1 | echoed=11250 got=11250 inversions=0)
+  PASS  port_rotate_soft
+          (moves=4 answered=4 back=0 | sent=2000 taken=2000 echoed=2000 got=2000 endpoint_moves=4)
+  PASS  port_rotate_slow_path
+
+32/32 tests passed

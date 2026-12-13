@@ -6,6 +6,6 @@ The scan includes committed src/*.rs recursively (including inline tests). It do
 
 ## Resource acceptance (M09/M14/M15)
 
-Before optimization, record comparable C and Rust measurements under identical CPU/MTU/load/configuration. Report packets/s, throughput, loss, p50/p95/p99 latency, CPU, RSS, executable/image size, startup/recovery and steady-state memory. Once packet processing exists, add measured allocation/copy/syscall budgets per packet and bounded queue/session/pool tests. Derive regression thresholds from repeated baseline runs, not guessed percentages. Add failure cases for exhausted pools, slow receivers and socket errors.
+Before optimization, record comparable C and Rust measurements under identical CPU/MTU/load/configuration. Report packets/s, throughput, loss, p50/p95/p99 latency, CPU, RSS, executable/image size, startup/recovery and steady-state memory. Add measured allocation/copy/syscall budgets per packet and bounded queue/session/pool tests. Derive regression thresholds from repeated baseline runs, not guessed percentages. Add failure cases for exhausted pools, slow receivers and socket errors.
 
-No packet-processing code exists yet, so M01E establishes the diagnostic infrastructure only. It cannot certify throughput or zero allocations.
+The [portable bridge and reference observations](reference-stress-m12.md) are independent host measurements. Static diagnostics cannot certify throughput or zero allocations. The paired M14 workload is still required.
