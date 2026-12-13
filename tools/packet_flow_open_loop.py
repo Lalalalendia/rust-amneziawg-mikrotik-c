@@ -27,7 +27,8 @@ COLUMNS = (
     "attempted", "accepted", "sender_rejected", "skipped_slots", "received",
     "loss", "tail_received", "sender_elapsed_ns", "owner_ticks",
     "owner_window_ns", "idle_ticks", "idle_window_ns", "rss_kib",
-    "sender_cpu_ns", "receiver_cpu_ns",
+    "sender_cpu_ns", "receiver_cpu_ns", "owner_udp_sockets",
+    "owner_rx_drop_delta", "receiver_rx_drop_delta", "unattributed_loss",
 )
 
 
@@ -50,14 +51,63 @@ def validate(packet, source, expected_source, word, body, seen):
     seen[seq - 1] = 1
 
 
-def drain_startup(server, remote):
+def ready_identity(process, client, server, front):
+    server.settimeout(0.1)
+    for _ in range(20):
+        if process.poll() is not None:
+            raise RuntimeError("owner exited during startup")
+        client.sendto(initiation(1), front)
+        try:
+            wire, remote = server.recvfrom(1501)
+        except TimeoutError:
+            continue
+        if wire != initiation(1) or remote[0] != "127.0.0.1":
+            raise ValueError("unexpected identity startup datagram")
+        server.settimeout(1)
+        return remote
+    raise TimeoutError("identity startup")
+
+
+def udp_drops(pid, inodes):
+    """Read IPv4 UDP socket drop counters, joined by stable socket inode."""
+    rows = Path(f"/proc/{pid}/net/udp").read_text().splitlines()[1:]
+    result = {}
+    for row in rows:
+        fields = row.split()
+        inode = int(fields[9])
+        if inode in inodes:
+            result[inode] = int(fields[-1])
+    return result
+
+
+def owner_udp_drops(pid):
+    inodes = set()
+    for fd in Path(f"/proc/{pid}/fd").iterdir():
+        try:
+            target = os.readlink(fd)
+        except FileNotFoundError:
+            continue
+        if target.startswith("socket:[") and target.endswith("]"):
+            inodes.add(int(target[8:-1]))
+    return udp_drops(pid, inodes)
+
+
+def drop_delta(before, after):
+    if not before or before.keys() != after.keys():
+        return -1
+    if any(after[k] < before[k] for k in before):
+        return -1
+    return sum(after[k] - before[k] for k in before)
+
+
+def drain_startup(server, remote, word=100):
     deadline = time.monotonic() + 0.05
     while time.monotonic() < deadline:
         readable, _, _ = select.select([server], [], [], max(0, deadline - time.monotonic()))
         if not readable:
             break
         data, source = server.recvfrom(1501)
-        if source != remote or data != initiation(100):
+        if source != remote or data != initiation(word):
             raise ValueError("unexpected startup traffic")
 
 
@@ -132,6 +182,9 @@ def collect(proc, sender, receiver, destination, source, words, body, rate, rx_c
     time.sleep(1)
     idle_after, _ = usage(proc.pid)
     idle_elapsed = time.monotonic_ns() - idle_start
+    owner_drops_before = owner_udp_drops(proc.pid)
+    receiver_inode = os.fstat(receiver.fileno()).st_ino
+    receiver_drops_before = udp_drops("self", {receiver_inode})
     ctx = mp.get_context("fork")
     parent, child = ctx.Pipe()
     worker = ctx.Process(
@@ -161,10 +214,17 @@ def collect(proc, sender, receiver, destination, source, words, body, rate, rx_c
             raise ValueError("received a sequence that sender did not accept")
         accepted, received = sum(sent), sum(seen)
         planned = rate * DURATION
+        lost = accepted - received
+        owner_drop = drop_delta(owner_drops_before, owner_udp_drops(proc.pid))
+        receiver_drop = drop_delta(receiver_drops_before, udp_drops("self", {receiver_inode}))
+        residual = lost - owner_drop - receiver_drop
+        if owner_drop < 0 or receiver_drop < 0 or residual < 0:
+            residual = -1
         return (
             planned, attempted, accepted, attempted - accepted, planned - attempted,
-            received, accepted - received, tail, elapsed, after - before,
+            received, lost, tail, elapsed, after - before,
             owner_elapsed, idle_after - idle_before, idle_elapsed, rss, cpu_ns, receiver_ns,
+            len(owner_drops_before), owner_drop, receiver_drop, residual,
         )
     finally:
         parent.close()
@@ -173,27 +233,31 @@ def collect(proc, sender, receiver, destination, source, words, body, rate, rx_c
         worker.join(timeout=3)
 
 
-def measure(binary, backend, cpus, direction, size, rate):
+def measure(binary, backend, cpus, direction, size, rate, identity=False):
     with closing(peer()) as client, closing(peer()) as server:
         with closing(peer()) as reservation:
             front = reservation.getsockname()
         params = profile(front, server.getsockname())
         # Preserve default C offload settings rather than disable GRO for the primary comparison.
         params.pop("AWG_NO_GRO")
+        if identity:
+            params.update({f"AWG_H{i}": str(i) for i in range(1, 5)})
         cmd = ["taskset", "-c", str(cpus[1]), str(binary.resolve())]
-        if backend == "rust":
+        if backend != "c":
             cmd.extend(str(a[1]) for a in (front, client.getsockname(), server.getsockname()))
         proc = subprocess.Popen(
             cmd, env=params, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
         )
         try:
-            remote = ready(proc, client, server, front)
-            drain_startup(server, remote)
+            prime = ready_identity if identity else ready
+            remote = prime(proc, client, server, front)
+            drain_startup(server, remote, 1 if identity else 100)
             body = payload(size)
-            exchange(client, server, front, remote, frame(4, 0, body), frame(400, 0, body))
+            wire_word = 4 if identity else 400
+            exchange(client, server, front, remote, frame(4, 0, body), frame(wire_word, 0, body))
             if direction == "outbound":
-                return collect(proc, client, server, front, remote, (4, 400), body, rate, cpus[2])
-            return collect(proc, server, client, remote, front, (400, 4), body, rate, cpus[2])
+                return collect(proc, client, server, front, remote, (4, wire_word), body, rate, cpus[2])
+            return collect(proc, server, client, remote, front, (wire_word, 4), body, rate, cpus[2])
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -209,6 +273,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, required=True)
     parser.add_argument("--rust", type=Path, required=True)
+    parser.add_argument("--relay", type=Path, help="add codec-free Rust relay; use identity profile")
     args = parser.parse_args()
     cpus = sorted(os.sched_getaffinity(0))
     if len(cpus) < 3:
@@ -221,12 +286,14 @@ def main():
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(COLUMNS)
     owners = [("c", args.reference), ("rust", args.rust)]
+    if args.relay:
+        owners.append(("relay", args.relay))
     for sample in range(REPEATS):
         for size in SIZES:
             for direction in ("outbound", "inbound"):
                 for rate in RATES:
                     for backend, binary in owners[::1 if sample % 2 == 0 else -1]:
-                        result = measure(binary, backend, cpus, direction, size, rate)
+                        result = measure(binary, backend, cpus, direction, size, rate, bool(args.relay))
                         writer.writerow([sample, backend, direction, size, rate, *result])
                         sys.stdout.flush()
 
