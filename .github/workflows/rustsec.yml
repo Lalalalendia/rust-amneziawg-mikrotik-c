@@ -26,6 +26,18 @@ jobs:
           cargo deny --version
       - name: Audit every tracked Cargo lockfile
         run: bash tools/dependency_audit.sh
+      - name: Checkout pinned official CycloneDX schema
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: CycloneDX/specification
+          ref: 55343ba19dee1785acf1ce9191540d5fd7b590db
+          path: .cyclonedx-validation-schema
+          persist-credentials: false
+      - name: Validate actual source BOMs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-jsonschema
+          /usr/bin/python3 tools/validate_source_sbom.py --schema-checkout .cyclonedx-validation-schema --evidence dependency-evidence
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
