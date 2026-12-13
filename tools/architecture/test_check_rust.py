@@ -79,5 +79,83 @@ class RulesTests(unittest.TestCase):
         self.assertIn("unregistered-local-dependency:awg-proxy-rust->audit", report["violations"])
 
 
+    def test_function_exact_boundaries(self):
+        for count in (60, 61, 100, 101):
+            source = "fn sample() {\n" + "\n" * (count - 2) + "}\n"
+            report = self.evaluate({"src/lib.rs": source})
+            key = "function-lines:src/lib.rs:sample#1"
+            self.assertEqual(key in report["warnings"], count > 60)
+            self.assertEqual(key in report["violations"], count > 100)
+            if count > 60:
+                self.assertEqual(report["warnings"][key], count)
+
+    def test_complexity_exact_boundaries(self):
+        for count in (10, 11, 20, 21):
+            source = "fn sample() {\n" + "if true {}\n" * (count - 1) + "}\n"
+            report = self.evaluate({"src/lib.rs": source})
+            key = "complexity:src/lib.rs:sample#1"
+            self.assertEqual(key in report["warnings"], count > 10)
+            self.assertEqual(key in report["violations"], count > 20)
+            if count > 10:
+                self.assertEqual(report["warnings"][key], count)
+
+    def test_dependency_exact_boundaries(self):
+        for count in (15, 16, 20, 21):
+            deps = "\n[dependencies]\n" + "".join(f'd{i} = "1"\n' for i in range(count))
+            report = self.evaluate({"src/lib.rs": ""}, deps)
+            key = "external-dependencies:awg-proxy-rust"
+            self.assertEqual(key in report["warnings"], count > 15)
+            self.assertEqual(key in report["violations"], count > 20)
+
+    def test_fanout_exact_boundaries(self):
+        names = ["config", "protocol", "crypto", "buffer", "session",
+                 "transport", "dns", "failover", "metrics"]
+        for count in (5, 6, 8, 9):
+            chosen = names[:count]
+            files = {f"src/{name}.rs": "pub struct Thing;" for name in chosen}
+            files["src/lib.rs"] = "\n".join(
+                f"mod {name}; use crate::{name}::Thing as T{i};"
+                for i, name in enumerate(chosen)
+            )
+            report = self.evaluate(files)
+            key = "fanout:src/lib.rs"
+            self.assertEqual(key in report["warnings"], count > 5)
+            self.assertEqual(key in report["violations"], count > 8)
+
+    def test_explicit_target_outside_inventory_rejected(self):
+        for kind in ("test", "bench", "example"):
+            manifest = f'\n[[{kind}]]\nname = "custom"\npath = "outside/check.rs"\n'
+            with self.subTest(kind=kind), self.assertRaisesRegex(RuntimeError, "Explicit test/bench/example"):
+                self.evaluate({"src/lib.rs": ""}, manifest)
+
+    def test_nonstandard_build_script_rejected(self):
+        with self.assertRaisesRegex(RuntimeError, "Nonstandard build script"):
+            self.evaluate({"src/lib.rs": ""}, 'build = "outside/build.rs"\n')
+        report = self.evaluate({"src/lib.rs": "", "build.rs": "fn main() {}"},
+                               'build = "build.rs"\n')
+        self.assertIn("build.rs", report["files"])
+
+    def test_symlink_directory_and_broken_symlink_rejected(self):
+        from check_rust import crate_inventory, inventory
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Cargo.toml").write_text(
+                '[package]\nname = "awg-proxy-rust"\nversion = "0.1.0"\n', encoding="utf-8"
+            )
+            (root / "src").mkdir()
+            (root / "src/lib.rs").write_text("", encoding="utf-8")
+            (root / "outside").mkdir()
+            (root / "src/hidden").symlink_to(root / "outside", target_is_directory=True)
+            policy = tomllib.loads(POLICY.read_text(encoding="utf-8"))
+            crates = crate_inventory(root, policy)
+            with self.assertRaisesRegex(RuntimeError, "symlinked source inventory entry"):
+                inventory(root, crates)
+            (root / "src/hidden").unlink()
+            (root / "build.rs").symlink_to(root / "missing.rs")
+            with self.assertRaisesRegex(RuntimeError, "symlinked build script"):
+                inventory(root, crates)
+
+
 if __name__ == "__main__":
     unittest.main()

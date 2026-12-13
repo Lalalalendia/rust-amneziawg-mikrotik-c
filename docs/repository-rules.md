@@ -18,3 +18,9 @@ Every cycle edge, forbidden ownership edge, unregistered root module, wildcard p
 The separate scanner is a developer-only package, with pinned versions and lockfile, not a runtime dependency. File-module dependency analysis uses explicit syntax, longest module prefixes, grouped imports, reexports and explicit macro paths. It is not compiler name resolution; arbitrary alias/reexport chains, macro expansion, custom path attributes and method dispatch require separate review. Standard single-package layout only; adding a workspace requires extending the audited inventory before use. Formatting is checked separately using pinned rustfmt. Tests exercise genuine AST scanner output and threshold boundaries. Branch protection must be separately configured in GitHub; a workflow alone cannot force merge requirements.
 
 Further M01 packages: Doppelscan inventory (advisory), RustSec/static audit, PERF-STATIC and measured resource budget, fuzz targets when input parsers exist. No production transport is provided by this package.
+
+## M01F: required merge checks
+
+The inventory rejects explicit custom test, benchmark and example targets and nonstandard build-script locations until reviewed inventory support is implemented. Source-directory symlinks, symlink entries and symlink build scripts (including broken ones) are rejected. The compiler scanner remains syntax based; this does not establish complete macro expansion or arbitrary alias resolution. Exact warning and blocking boundaries are exercised independently for function span, complexity, fan-out and dependency count.
+
+Configure main protection only after observing the new check names on a successful run. Required contexts must be unique; the static and dependency audit jobs now have distinct display names. See [main protection checklist](main-protection-m01f.md). Repository rules cannot themselves prove that GitHub blocks a merge.
