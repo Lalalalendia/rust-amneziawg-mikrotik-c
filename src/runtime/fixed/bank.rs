@@ -35,9 +35,7 @@ impl ProfileBank {
     }
 
     pub(super) fn take(&mut self, stage: usize) -> Option<WireProfile> {
-        self.inactive
-            .get_mut(stage)
-            .and_then(Option::take)
+        self.inactive.get_mut(stage).and_then(Option::take)
     }
 
     pub(super) fn commit(&mut self, stage: usize, old: WireProfile) {
