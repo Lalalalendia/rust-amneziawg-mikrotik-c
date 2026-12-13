@@ -102,6 +102,14 @@ impl UdpBridge {
         ))
     }
 
+    /// Borrow descriptors for an external readiness observer; ownership stays here.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn readiness_fds(&self) -> [std::os::fd::BorrowedFd<'_>; 2] {
+        use std::os::fd::AsFd;
+
+        [self.local.socket.as_fd(), self.remote.socket.as_fd()]
+    }
+
     pub(crate) fn ports(&self) -> (&Port, &Port) {
         (&self.local, &self.remote)
     }

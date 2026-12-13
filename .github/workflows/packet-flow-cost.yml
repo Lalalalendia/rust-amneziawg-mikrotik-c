@@ -1,0 +1,84 @@
+name: Packet flow cost probe
+on:
+  pull_request:
+    paths:
+      - examples/packet_flow_cost.rs
+      - tests/reference/packet_flow_cost.c
+      - .github/workflows/packet-flow-cost.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  codec:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Lalalalendia/amneziawg-mikrotik-c
+          ref: 299ed4f8fea83c85a96f3096c50a36eda74a0e95
+          path: frozen-c
+          persist-credentials: false
+      - name: Install pinned toolchain and musl
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends musl-tools
+          rustup toolchain install 1.100.1 --profile minimal --target x86_64-unknown-linux-musl
+      - name: Record environment
+        run: |
+          git rev-parse HEAD
+          test "$(git -C frozen-c rev-parse HEAD)" = 299ed4f8fea83c85a96f3096c50a36eda74a0e95
+          uname -a
+          lscpu
+          rustc +1.100.1 -Vv
+          cargo +1.100.1 --version
+          musl-gcc --version
+          dpkg-query -W musl musl-dev
+      - run: cargo +1.100.1 test --locked --example packet_flow_cost
+      - name: Build probes
+        run: |
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo +1.100.1 build --release --locked --target x86_64-unknown-linux-musl --example packet_flow_cost
+          musl-gcc -static -O2 -flto -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -pthread \
+            -I frozen-c/src tests/reference/packet_flow_cost.c \
+            frozen-c/src/{blake2s,chacha20,cps,transform,fastrand,base64,log}.c -o /tmp/c-packet-flow-cost
+      - name: Record codec samples
+        run: |
+          CPU=$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')
+          taskset -c "$CPU" /tmp/c-packet-flow-cost > packet-flow-c.csv
+          taskset -c "$CPU" target/x86_64-unknown-linux-musl/release/examples/packet_flow_cost > packet-flow-rust.csv
+          python3 - <<'PY'
+          import csv
+          import statistics
+          from collections import defaultdict
+          all_data = {}
+          for label in ('c', 'rust'):
+              rows = list(csv.DictReader(open(f'packet-flow-{label}.csv')))
+              assert len(rows) == 160
+              groups = defaultdict(list)
+              seen = set()
+              for row in rows:
+                  key = (row['profile'], int(row['native_bytes']), row['operation'])
+                  sample = (key, int(row['repetition']))
+                  assert sample not in seen
+                  seen.add(sample)
+                  assert int(row['elapsed_ns']) > 0 and int(row['packets']) == 16384
+                  assert int(row['wire_bytes']) == key[1] + (0 if key[0] == 'identity' else 16)
+                  groups[key].append(int(row['elapsed_ns']) / int(row['packets']))
+              assert len(groups) == 32 and all(len(v) == 5 for v in groups.values())
+              all_data[label] = groups
+          assert all_data['c'].keys() == all_data['rust'].keys()
+          print('profile,size,operation,c_ns,rust_ns,rust_over_c')
+          for key in sorted(all_data['c']):
+              c = statistics.median(all_data['c'][key])
+              rust = statistics.median(all_data['rust'][key])
+              print(f'{key[0]},{key[1]},{key[2]},{c:.2f},{rust:.2f},{rust/c:.3f}')
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: packet-flow-cost
+          path: |
+            packet-flow-c.csv
+            packet-flow-rust.csv
