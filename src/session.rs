@@ -5,8 +5,13 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+pub mod delivery;
+mod handshake;
+pub mod ingress;
+
 const CAPACITY: usize = 4096;
 const PROBES: usize = 4;
+const PENDING_CAPACITY: usize = 256;
 const MAX_LEAP: u64 = 1 << 24;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,10 +44,29 @@ pub struct Route {
 struct Entry {
     client: u32,
     server: Option<u32>,
+    binding_revision: u64,
     last_counter: Option<u64>,
     generation: u64,
     route: Route,
     touched: Instant,
+}
+
+/// A trusted observation must retain this token rather than reacquire it
+/// from the visible receiver index of a delayed packet.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct PendingToken {
+    owner: usize,
+    peer: u8,
+    generation: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Pending {
+    token: PendingToken,
+    ticket: Ticket,
+    revision: u64,
+    server: u32,
+    sent_at: Instant,
 }
 
 /// Fixed capacity and bounded lookup. No allocation on admission, rekey or move.
@@ -50,6 +74,7 @@ pub struct Sessions {
     owner: usize,
     slots: Vec<Option<Entry>>,
     reverse: Vec<Option<usize>>,
+    pending: Vec<Option<Pending>>,
     ttl: Duration,
     generation: u64,
 }
@@ -63,12 +88,12 @@ fn valid(address: SocketAddr) -> bool {
     address.port() != 0 && !address.ip().is_unspecified() && !address.ip().is_multicast()
 }
 
-fn storage<T: Copy>() -> Result<Vec<Option<T>>, SessionError> {
+fn storage<T: Copy>(capacity: usize) -> Result<Vec<Option<T>>, SessionError> {
     let mut entries = Vec::new();
     entries
-        .try_reserve_exact(CAPACITY)
+        .try_reserve_exact(capacity)
         .map_err(|_| SessionError::Capacity)?;
-    entries.resize(CAPACITY, None);
+    entries.resize(capacity, None);
     Ok(entries)
 }
 
@@ -96,8 +121,9 @@ impl Sessions {
         let owner = next_owner()?;
         Ok(Self {
             owner,
-            slots: storage()?,
-            reverse: storage()?,
+            slots: storage(CAPACITY)?,
+            reverse: storage(CAPACITY)?,
+            pending: storage(PENDING_CAPACITY)?,
             ttl,
             generation: 0,
         })
@@ -113,6 +139,16 @@ impl Sessions {
 
     fn active(&self, slot: usize, now: Instant) -> Option<Entry> {
         self.slots[slot].filter(|e| now.saturating_duration_since(e.touched) < self.ttl)
+    }
+
+    fn current_entry(&self, ticket: Ticket, now: Instant) -> Result<Entry, SessionError> {
+        self.active(ticket.slot, now)
+            .filter(|entry| {
+                self.owner == ticket.owner
+                    && entry.generation == ticket.generation
+                    && entry.touched <= now
+            })
+            .ok_or(SessionError::Stale)
     }
 
     fn probe(&self, client: u32, now: Instant) -> Result<usize, SessionError> {
@@ -181,6 +217,7 @@ impl Sessions {
             generation,
             touched: now,
             server: self.slots[slot].and_then(|e| e.server),
+            binding_revision: self.slots[slot].map_or(0, |e| e.binding_revision),
             last_counter: self.slots[slot].and_then(|e| e.last_counter),
         });
         Ok(Ticket {
@@ -240,6 +277,11 @@ impl Sessions {
             return Err(SessionError::Capacity);
         }
         if current.server != Some(server) {
+            // A -> B -> A cannot resurrect a previously queued route.
+            current.binding_revision = current
+                .binding_revision
+                .checked_add(1)
+                .ok_or(SessionError::GenerationExhausted)?;
             self.remove(ticket.slot);
             current.server = Some(server);
             current.last_counter = None;
@@ -317,6 +359,7 @@ impl Sessions {
                 removed += 1;
             }
         }
+        self.expire_pending(now);
         removed
     }
 }

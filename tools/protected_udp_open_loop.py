@@ -12,6 +12,7 @@ from contextlib import closing
 
 from native_udp_driver import run_native
 import gso_report
+import gso_calibration
 from packet_flow_open_loop import COLUMNS, collect, frame, payload
 from paired_udp import initiation, peer, profile, usage
 
@@ -172,7 +173,10 @@ def main():
     parser.add_argument("--depth-sweep", action="store_true", help="compare mapped batch depths")
     parser.add_argument("--gso-sweep", action="store_true", help="compare GSO on/off")
     parser.add_argument("--offload-stats", type=Path, help="whole-owner counters CSV")
+    parser.add_argument("--rate-plan", type=Path, help="frozen calibrated GSO targets")
     args = parser.parse_args()
+    if args.gso_sweep != (args.rate_plan is not None):
+        parser.error("--gso-sweep requires --rate-plan, and vice versa")
     if args.gso_sweep and (args.depth_sweep or args.drain or args.baseline_batch):
         parser.error("--gso-sweep is a separate experiment")
     if args.gso_sweep != (args.offload_stats is not None):
@@ -190,14 +194,22 @@ def main():
           file=sys.stderr)
     low = direct(args.helper, cpus, 64, 1000, 1)
     assert low[4] >= 900 and low[6] == 0
-    with args.calibration.open("w", newline="") as stream:
-        writer = csv.writer(stream, lineterminator="\n")
-        writer.writerow(["bytes", "target_pps", "planned", "attempted", "accepted",
-                         "received", "loss", "skipped_slots", "elapsed_ns",
-                         "sender_cpu_ns", "receiver_cpu_ns", "tail_received"])
-        for size in SIZES:
-            for rate in RATES:
-                writer.writerow(direct(args.helper, cpus, size, rate, 2))
+    rates = {size: RATES for size in SIZES}
+    if args.gso_sweep:
+        rates = gso_calibration.preflight(
+            args.calibration, args.rate_plan, SIZES,
+            lambda size, rate: direct(args.helper, cpus, size, rate, 2),
+            os.sysconf("SC_CLK_TCK"),
+        )
+    else:
+        with args.calibration.open("w", newline="") as stream:
+            writer = csv.writer(stream, lineterminator="\n")
+            writer.writerow(["bytes", "target_pps", "planned", "attempted", "accepted",
+                             "received", "loss", "skipped_slots", "elapsed_ns",
+                             "sender_cpu_ns", "receiver_cpu_ns", "tail_received"])
+            for size in SIZES:
+                for rate in RATES:
+                    writer.writerow(direct(args.helper, cpus, size, rate, 2))
     owners = [("c", args.reference), ("wait", args.rust), ("mapped_batch_wait", args.batch)]
     if args.baseline_batch:
         owners.insert(2, ("baseline_mapped_batch_wait", args.baseline_batch))
@@ -221,13 +233,18 @@ def main():
     for sample in range(repeats):
         for size in SIZES:
             for direction in ("outbound", "inbound"):
-                for rate in RATES:
+                for rate in rates[size]:
                     for backend, binary in owners[::1 if sample % 2 == 0 else -1]:
                         result = measure(args.profile, backend, binary, args.helper,
                                          cpus, direction, size, rate,
                                          (args.offload_stats, sample) if args.gso_sweep else None)
                         writer.writerow([sample, backend, direction, size, rate, *result])
                         sys.stdout.flush()
+    if args.gso_sweep:
+        gso_calibration.postflight(
+            args.calibration, rates,
+            lambda size, rate: direct(args.helper, cpus, size, rate, 2),
+        )
 
 
 if __name__ == "__main__":

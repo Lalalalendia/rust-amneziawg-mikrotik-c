@@ -9,7 +9,7 @@ permissions:
 jobs:
   protected:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -28,7 +28,7 @@ jobs:
       - name: Check GSO helper and counter parser
         run: |
           cargo +1.100.1 test --locked --example loopback_batch
-          python3 -m unittest discover -s tools -p 'test_gso_report.py'
+          python3 -m unittest discover -s tools -p 'test_gso*.py'
       - name: Build frozen reference and fixture verifier
         run: |
           mkdir results
@@ -53,33 +53,31 @@ jobs:
           set -euo pipefail
           trap 'cat results/driver' EXIT
           for profile in fixed_pad range_hp; do
-            timeout 1200 python3 -u tools/protected_udp_open_loop.py \
+            timeout 1500 python3 -u tools/protected_udp_open_loop.py \
               --reference results/awg-proxy \
               --rust target/x86_64-unknown-linux-musl/release/examples/loopback_owner \
               --batch target/x86_64-unknown-linux-musl/release/examples/loopback_batch \
               --helper /tmp/protected_udp_load --profile "$profile" --gso-sweep \
               --offload-stats "results/offload-$profile.csv" \
+              --rate-plan "results/rates-$profile.csv" \
               --calibration "results/direct-$profile.csv" 2>>results/driver | tee "results/samples-$profile.csv"
           done
           python3 - <<'PY'
           import csv
+          import sys
+          from pathlib import Path
           from itertools import product
+          sys.path.insert(0, 'tools')
+          from gso_calibration import read_plan, compare_rows
           profiles = ('fixed_pad', 'range_hp')
-          expected = set(product(('0', '1', '2'), ('c_plain', 'c_gso', 'plain_8', 'gso_8', 'plain_16', 'gso_16'),
-                                 ('outbound', 'inbound'), ('64', '1400'), ('80000', '350000')))
           for profile in profiles:
-              with open(f'results/direct-{profile}.csv') as stream:
-                  direct = list(csv.DictReader(stream))
-              assert len(direct) == 4
-              assert {(r['bytes'], r['target_pps']) for r in direct} == set(product(('64', '1400'), ('80000', '350000')))
-              for row in direct:
-                  n = {k:int(v) for k,v in row.items()}
-                  assert n['planned'] == 2 * n['target_pps']
-                  assert n['attempted'] + n['skipped_slots'] == n['planned']
-                  assert 0 < n['received'] <= n['accepted'] <= n['attempted']
-                  assert n['received'] + n['loss'] == n['accepted']
-                  assert n['tail_received'] <= n['received']
-                  assert n['elapsed_ns'] > 0
+              rate_keys, healthy, drift, hz = read_plan(
+                  Path(f'results/direct-{profile}.csv'),
+                  Path(f'results/rates-{profile}.csv'), (64, 1400))
+              expected = {(*base, *rate) for base in product(
+                  ('0', '1', '2'), ('c_plain', 'c_gso', 'plain_8', 'gso_8', 'plain_16', 'gso_16'),
+                  ('outbound', 'inbound')) for rate in rate_keys}
+              assert len(expected) == 216
               with open(f'results/samples-{profile}.csv') as stream:
                   rows = list(csv.DictReader(stream))
               keys = set()
@@ -101,6 +99,10 @@ jobs:
                       assert n['owner_rx_drop_delta'] >= 0 and n['receiver_rx_drop_delta'] >= 0
                       assert n['loss'] == n['owner_rx_drop_delta'] + n['receiver_rx_drop_delta'] + n['unattributed_loss']
               assert keys == expected
+              matched, pairs = compare_rows(rows, healthy, drift, hz,
+                                            Path(f'results/matches-{profile}.csv'))
+              assert pairs == 108
+              print(f'{profile}: {matched}/{pairs} paired repetitions met offered-load and calibration gates')
               with open(f'results/offload-{profile}.csv') as stream:
                   stats = list(csv.DictReader(stream))
               expected_stats = {(*key, direction) for key in expected
@@ -118,7 +120,7 @@ jobs:
                       assert n['attempts'] == n['gso_segments'] == 0
               assert actual == expected_stats
               print(f'{profile}: {len(stats)} directional counter reports validated')
-              print(f'{profile}: {len(rows)} samples and {len(direct)} direct controls validated')
+              print(f'{profile}: {len(rows)} samples and 20 direct controls validated')
           PY
       - name: Record final guest CPU observations
         if: always()

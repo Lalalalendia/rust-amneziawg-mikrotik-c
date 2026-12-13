@@ -1,6 +1,6 @@
 use zeroize::{Zeroize, Zeroizing};
 
-use super::profile::{Conversion, FrameError, MAX_FRAME, WireProfile, rewrite};
+use super::profile::{Conversion, FrameError, MAX_FRAME, Material, WireProfile, rewrite};
 use crate::config::number::NumberRange;
 use crate::crypto::entropy::{EntropyUnavailable, fill_system_random};
 use crate::protocol::native::{MessageKind, NativeMessage};
@@ -63,6 +63,17 @@ impl WireProfile {
     ) -> Result<Conversion, FrameError> {
         let message =
             NativeMessage::parse(native, MAX_FRAME).map_err(|_| FrameError::InvalidNative)?;
+        self.encode_admitted(&message, output, udp_window, self.outgoing.as_ref())
+    }
+
+    pub(super) fn encode_admitted(
+        &self,
+        message: &NativeMessage<'_>,
+        output: &mut [u8],
+        udp_window: usize,
+        mac_key: Option<&Material>,
+    ) -> Result<Conversion, FrameError> {
+        let native = message.as_bytes();
         let kind = message.kind();
         if kind == MessageKind::Cookie && self.disable_cookies {
             return Err(FrameError::CookiesDisabled);
@@ -77,7 +88,13 @@ impl WireProfile {
         let range = self.headers[index];
         let span = u64::from(range.high) - u64::from(range.low) + 1;
         if kind == MessageKind::Transport && span > 1 && (1..=COMBINED_PAD_MAX).contains(&prefix) {
-            return self.encode_combined_transport(native, &mut output[..base], prefix, range);
+            return self.encode_combined_transport(
+                native,
+                &mut output[..base],
+                prefix,
+                range,
+                mac_key,
+            );
         }
         let word = range.low + u32::try_from(draw(span)?).map_err(|_| FrameError::Profile)?;
         let tail = if self.trailers && kind != MessageKind::Transport {
@@ -99,7 +116,7 @@ impl WireProfile {
             return Err(FrameError::Entropy);
         }
         body.copy_from_slice(native);
-        rewrite(body, kind, word, self.outgoing.as_ref());
+        rewrite(body, kind, word, mac_key);
         if let Err(error) = self.crypt(padding, kind, body) {
             packet.zeroize();
             return Err(error);
@@ -117,12 +134,13 @@ impl WireProfile {
         packet: &mut [u8],
         prefix: usize,
         range: NumberRange,
+        mac_key: Option<&Material>,
     ) -> Result<Conversion, FrameError> {
         let kind = MessageKind::Transport;
         let (padding, body) = packet.split_at_mut(prefix);
         let word = draw_and_pad(range, padding, fill_system_random)?;
         body.copy_from_slice(native);
-        rewrite(body, kind, word, self.outgoing.as_ref());
+        rewrite(body, kind, word, mac_key);
         if let Err(error) = self.crypt(padding, kind, body) {
             packet.zeroize();
             return Err(error);
