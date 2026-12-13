@@ -3,8 +3,8 @@
 use super::super::fixed::driver::{RunReport, StopSignal, drive};
 use super::{
     Activity, Candidates, ComponentError, Decision, Endpoint, INTERVAL, Instant, Poll,
-    RefreshStatus, RemoteEpoch, ReplaceError, RouteChoice, SocketAddr, StopReason, Supervised,
-    Update,
+    RefreshStatus, RemoteEpoch, ReplaceError, ResolvedHandoff, RouteChoice, SocketAddr, StopReason,
+    Supervised, Update,
 };
 
 /// All methods must be nonblocking. Observation is not inferred from traffic
@@ -44,6 +44,16 @@ pub trait ControlPolicy {
         _answer: Candidates,
     ) -> Option<Endpoint> {
         None
+    }
+
+    /// Choose an explicitly verified route or retain legacy direct behavior.
+    fn choose_resolved_handoff(
+        &self,
+        decision: Decision,
+        answer: Candidates,
+    ) -> Option<ResolvedHandoff> {
+        self.choose_resolved_recovery(decision, answer)
+            .map(ResolvedHandoff::Direct)
     }
 }
 
@@ -145,9 +155,9 @@ impl Turn {
         let (status, poll) = if resolves {
             // Observe a due old-route reply before consuming a queued lookup.
             self.observe(service, now, policy)?;
-            service.step_with_resolved_recovery(
+            service.step_with_resolved_handoff(
                 now,
-                |decision, candidates| policy.choose_resolved_recovery(decision, candidates),
+                |decision, candidates| policy.choose_resolved_handoff(decision, candidates),
                 |candidates| policy.choose_dns(candidates),
                 |peer, native| policy.approve_dns(peer, native),
                 |stage, peer, native| policy.approve_profile(stage, peer, native),
@@ -170,7 +180,7 @@ impl Turn {
                 self.last_check = now;
                 self.counts.recovery_handoffs = self.counts.recovery_handoffs.saturating_add(1);
             }
-            RefreshStatus::ProfileExpired => {
+            RefreshStatus::ProfileExpired | RefreshStatus::RecoveryExpired => {
                 self.last_check = now;
                 self.counts.failed_handoffs = self.counts.failed_handoffs.saturating_add(1);
             }
