@@ -37,7 +37,14 @@ fn template_source_is_bounded_even_for_whitespace() {
 
 #[test]
 fn arbitrary_unicode_and_nested_tags_are_rejected() {
-    for input in ["<r １>", "<b 0xéé>", "<t\0>", "<<c>>", "<c><", "<b 0x01>text"] {
+    for input in [
+        "<r １>",
+        "<b 0xéé>",
+        "<t\0>",
+        "<<c>>",
+        "<c><",
+        "<b 0x01>text",
+    ] {
         assert!(validate_template("AWG_I1", input).is_err());
     }
 }
