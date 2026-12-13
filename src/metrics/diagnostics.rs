@@ -27,6 +27,20 @@ pub enum Event {
 }
 
 impl Event {
+    pub(crate) const COUNT: usize = 7;
+
+    pub(crate) const fn slot(self) -> usize {
+        match self {
+            Self::RuntimeUnavailable => 0,
+            Self::ConfigurationRejected => 1,
+            Self::ResourceLimit => 2,
+            Self::IoFailure => 3,
+            Self::ShutdownStarted => 4,
+            Self::ShutdownCompleted => 5,
+            Self::StorageReset => 6,
+        }
+    }
+
     pub const fn severity(self) -> Severity {
         match self {
             Self::RuntimeUnavailable
