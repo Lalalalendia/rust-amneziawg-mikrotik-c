@@ -1,0 +1,17 @@
+# CONCURRENCY-04: bounded queue and cooperative submission
+
+## Evidence carried forward
+
+[PR #28](https://github.com/Lalalalendia/rust-amneziawg-mikrotik-c/pull/28), [run 49048235346](https://github.com/Lalalalendia/rust-amneziawg-mikrotik-c/actions/runs/49048235346), head 263c1d5: C characterization PASS, 11/11 Rust tests, both previous sample sets PASS. The single-consumer Arc model preserves an old selected resource across 64 replacements without accumulating live retired resource objects at the checked points. All five retirement tests passed. A3 remains the leading candidate, not a released transport.
+
+## New acceptance model
+
+A separate test-only model isolates queue payload accounting and a batch-submission contract, without repeating the generation state model in the previous package. It does not integrate the two models into a runtime. Illustrative limits: two queued batches, one selected batch, 4096 charged payload bytes, at most 32 datagrams per batch, 8–1200 bytes per datagram. These are deliberately small fixture limits, not recommended production settings. Allocation follows admission; an RAII lease keeps the selected allocation charged until dropped. The queue retains its full charge for a partially submitted batch until the lease is released. Stop rejects admission, drops pending work and wakes a waiting consumer. Resource metadata, allocator overhead, the kernel socket buffers and application buffers outside the queue are not measured by this byte limit.
+
+The submission interface models a kernel batch call reporting an accepted prefix in whole datagrams. Positive partial progress advances exactly by that count. EINTR retries the same suffix with a cap of three consecutive interruptions; EAGAIN reports backpressure without busy retry. Zero progress, fatal errors, and invalid backend counts terminate; no unsupported claim that the remaining suffix was delivered or dropped at a remote endpoint. Stop is cooperative, checked between calls. It cannot revoke a syscall already in progress. One test uses real local UDP receivers and an injected partial-prefix adapter, not sendmmsg itself.
+
+Seven tests: in-flight budget and admission pressure; malformed sizes/sequence overflow; partial send plus EINTR with exact local delivery; backpressure accounting; zero progress, invalid count, bounded interrupt and fatal error; stop while selected work is paused, pending discard and cancellation of suffix; idle-consumer stop. The active-stop test uses an explicit bounded channel handshake; the idle-stop test exercises stop around the wait boundary, without claiming a forced scheduler order. Counters distinguish accepted submissions and unresolved suffix; local delivery checked separately. No production transport, protocol, dependencies, frozen C baseline or router changes.
+
+## Remaining before runtime selection
+
+Integrate byte reservation, immutable endpoint snapshots, generation-aware failure, queue cancellation and shutdown with actual worker topology during M05/M06/M08. Verify real Linux partial sendmmsg, nonblocking I/O readiness, simultaneous receive/send, generation transitions, both families, negative controls and deterministic schedule tests. Establish a real end-to-end shutdown deadline rather than a toy cooperative deadline. Measure process RSS, kernel memory, sustained throughput, latency, CPU, and recovery on hAP ax3 and ax2. No production architecture approval solely from these tests.
