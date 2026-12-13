@@ -5,17 +5,7 @@ use std::net::SocketAddr;
 use super::driver::ControlPolicy;
 use super::{Activity, Candidates, Decision, Endpoint, Instant, RemoteEpoch, RouteChoice};
 use crate::config::endpoint::{Host, RemoteEndpoint};
-use crate::crypto::entropy::fill_system_random;
 use crate::failover::pick_port;
-
-fn system_draws() -> Option<[u64; 2]> {
-    let mut bytes = [0; 16];
-    fill_system_random(&mut bytes).ok()?;
-    Some([
-        u64::from_le_bytes(bytes[..8].try_into().ok()?),
-        u64::from_le_bytes(bytes[8..].try_into().ok()?),
-    ])
-}
 
 fn permitted(remote: &RemoteEndpoint, peer: SocketAddr) -> bool {
     peer.port() != 0
@@ -48,26 +38,27 @@ where
     P: ControlPolicy,
     F: Fn(Decision, SocketAddr, u16) -> Option<Endpoint>,
 {
-    pub fn new(remote: &'a RemoteEndpoint, base: &'a P, authorize: F) -> Option<Self> {
+    /// Supply the entropy source at the composition boundary. The runtime
+    /// does not import crypto or invent a fallback random source.
+    pub fn new(
+        remote: &'a RemoteEndpoint,
+        base: &'a P,
+        authorize: F,
+        draws: fn() -> Option<[u64; 2]>,
+    ) -> Option<Self> {
         // Reuse the reference-compatible bounded validation, without entropy.
         pick_port(&remote.ports, 0, || 0)?;
         Some(Self {
             remote,
             base,
             authorize,
-            draws: system_draws,
+            draws,
         })
     }
 
     /// The reference counts weighted entries, including overlapping ranges.
     pub fn multiple_ports(&self) -> bool {
         !matches!(&self.remote.ports[..], [range] if range.low == range.high)
-    }
-
-    #[cfg(test)]
-    pub(super) fn with_draws(mut self, draws: fn() -> Option<[u64; 2]>) -> Self {
-        self.draws = draws;
-        self
     }
 
     fn select(&self, decision: Decision, current: SocketAddr) -> Option<Endpoint> {
