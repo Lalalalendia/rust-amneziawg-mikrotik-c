@@ -1,0 +1,13 @@
+# M02C2 — unified startup admission
+
+StartupConfig combines every input group into one immutable aggregate, with private fields and shared-reference getters. ProfileSet combines keys, completed peer inputs, numeric profiles, fallback profiles, raw templates and the validation summary. Numeric profile and resource checks are mandatory on the aggregate construction path. This is **startup admission, not a runtime-ready configuration**: CPS syntax, adaptive resource ceilings and resolved hardware scheduling remain open. No production transport, file reads, sockets or process environment mutation.
+
+## Peer files
+
+The caller supplies text with the requested path; the parser never opens it. Reject missing, mismatched and unused supplied content. Parse a maximum of 64 KiB per list/file, deduplicate across inline and file input in reference insertion order, cap the combined direct-peer set at 256. The legacy client fallback remains separate from the direct-peer list, as in main.c:133–215,427–465. A file containing no peers cannot satisfy the client requirement by itself. This is deliberately stricter than the C startup path. A later bounded reader must enforce the same byte limit before reading/allocating; this package only validates the supplied snapshot.
+
+## Resource admission and deferred resolution
+
+Require caller-provided budgets (no unreviewed production defaults) for junk allocations, initial socket-buffer requests, fixed spin and busy-poll requests. Auto socket-buffer initial ceiling is 16 MiB per request; the kernel's effective allocations are separate and must be measured and bounded. Adaptive spin is explicitly marked unresolved, not certified against a fixed request limit. Record a conflict whenever a requested inherited or per-thread positive RT priority coexists with spin. Do not silently change settings or schedule threads: M02C/D and M09 must resolve these requests, including automatic RT, CPU affinity, privilege failures and adaptive caps, before a runtime can consume them. Timeout <=0 has effective 180 seconds (proxy.c:4377); nonpositive statistics intervals disable statistics (proxy.c:4420–4421). All budget values in tests are synthetic and not approved production defaults.
+
+Aggregate and key/profile Debug are redacted; low-level getters remain intentionally usable by future code, so callers must not log raw values. Errors name fields and classes only. No secret memory-clearing guarantees yet. Tests cover mandatory validation, combined peer limits, missing/empty/mismatched peer sources, resource limits, conflict metadata and aggregate redaction. Source inventory remains distinct from complete differential parity.
