@@ -443,3 +443,274 @@ mod tests {
         owner.finish();
     }
 }
+
+#[cfg(test)]
+mod retirement {
+    use super::{Batch, Endpoint, TIMEOUT, batch, connect_endpoint, endpoint, expect_empty};
+    use std::sync::mpsc::{Receiver, TrySendError, sync_channel};
+    use std::sync::{Arc, RwLock, Weak};
+    use std::thread;
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Outcome {
+        Sent,
+        Stale,
+        FailedCurrent,
+        FailedRetired,
+        Stopped,
+    }
+
+    #[derive(Clone, Copy)]
+    struct Ticket {
+        generation: u64,
+        batch: Batch,
+    }
+
+    fn ticket(generation: u64, first: u64) -> Ticket {
+        Ticket {
+            generation,
+            batch: batch(first, 3, 128),
+        }
+    }
+
+    struct Live {
+        current: Option<Arc<Endpoint>>,
+        recovery: bool,
+    }
+
+    struct State(RwLock<Live>);
+
+    impl State {
+        fn new(initial: Endpoint) -> Self {
+            Self(RwLock::new(Live {
+                current: Some(Arc::new(initial)),
+                recovery: false,
+            }))
+        }
+
+        fn publish(&self, next: Endpoint) -> bool {
+            let mut state = self.0.write().unwrap();
+            let Some(current) = &state.current else {
+                return false;
+            };
+            if next.generation <= current.generation {
+                return false;
+            }
+            state.current = Some(Arc::new(next));
+            state.recovery = false;
+            true
+        }
+
+        fn select(&self, generation: u64) -> Result<Arc<Endpoint>, Outcome> {
+            let state = self.0.read().unwrap();
+            match &state.current {
+                Some(current) if current.generation == generation => Ok(Arc::clone(current)),
+                Some(_) => Err(Outcome::Stale),
+                None => Err(Outcome::Stopped),
+            }
+        }
+
+        fn failure(&self, generation: u64) -> Outcome {
+            let mut state = self.0.write().unwrap();
+            if state
+                .current
+                .as_ref()
+                .is_some_and(|current| current.generation == generation)
+            {
+                state.recovery = true;
+                Outcome::FailedCurrent
+            } else {
+                Outcome::FailedRetired
+            }
+        }
+
+        fn recovery(&self) -> bool {
+            self.0.read().unwrap().recovery
+        }
+
+        fn witness(&self) -> Weak<Endpoint> {
+            Arc::downgrade(self.0.read().unwrap().current.as_ref().unwrap())
+        }
+
+        fn stop(&self) {
+            let mut state = self.0.write().unwrap();
+            state.current = None;
+            state.recovery = false;
+        }
+    }
+
+    // Only the single consumer selects a resource. Queued work has no Arc.
+    struct Worker<'a> {
+        state: &'a State,
+        inbox: Receiver<Ticket>,
+    }
+
+    impl Worker<'_> {
+        fn next(&mut self, send: impl FnOnce(&Endpoint, Batch) -> Result<(), ()>) -> Outcome {
+            let ticket = self.inbox.recv_timeout(TIMEOUT).unwrap();
+            let selected = match self.state.select(ticket.generation) {
+                Ok(selected) => selected,
+                Err(outcome) => return outcome,
+            };
+            match send(&selected, ticket.batch) {
+                Ok(()) => Outcome::Sent,
+                Err(()) => self.state.failure(selected.generation),
+            }
+        }
+    }
+
+    fn deliver(resource: &Endpoint, batch: Batch) -> Result<(), ()> {
+        assert_eq!(batch.send(resource), resource.generation);
+        Ok(())
+    }
+
+    #[test]
+    fn one_selected_batch_bounds_retired_resource_count() {
+        let (old, old_rx) = endpoint(1);
+        let (second, second_rx) = endpoint(2);
+        let address = second_rx.local_addr().unwrap();
+        let state = State::new(old);
+        let mut witnesses = vec![state.witness()];
+        let (tx, inbox) = sync_channel(2);
+        let (selected_tx, selected_rx) = sync_channel(1);
+        let (release_tx, release_rx) = sync_channel(1);
+        tx.send(ticket(1, 0)).unwrap();
+        thread::scope(|scope| {
+            let state_ref = &state;
+            let sender = scope.spawn(move || {
+                let mut worker = Worker {
+                    state: state_ref,
+                    inbox,
+                };
+                worker.next(|resource, batch| {
+                    selected_tx.send(()).unwrap();
+                    release_rx.recv_timeout(TIMEOUT).unwrap();
+                    deliver(resource, batch)
+                })
+            });
+            selected_rx.recv_timeout(TIMEOUT).unwrap();
+            assert!(state.publish(second));
+            witnesses.push(state.witness());
+            for generation in 3..=65 {
+                assert!(state.publish(connect_endpoint(generation, address)));
+                witnesses.push(state.witness());
+                assert_eq!(
+                    witnesses.iter().filter(|w| w.upgrade().is_some()).count(),
+                    2
+                );
+            }
+            release_tx.send(()).unwrap();
+            assert_eq!(sender.join().unwrap(), Outcome::Sent);
+        });
+        batch(0, 3, 128).verify(&old_rx);
+        expect_empty(&second_rx);
+        assert!(witnesses[0].upgrade().is_none());
+        assert_eq!(
+            witnesses.iter().filter(|w| w.upgrade().is_some()).count(),
+            1
+        );
+        state.stop();
+        assert!(witnesses.iter().all(|w| w.upgrade().is_none()));
+    }
+
+    #[test]
+    fn queue_is_bounded_and_stale_tickets_are_not_rerouted() {
+        let (old, old_rx) = endpoint(1);
+        let state = State::new(old);
+        let retired = state.witness();
+        let (tx, inbox) = sync_channel(2);
+        tx.try_send(ticket(1, 0)).unwrap();
+        tx.try_send(ticket(1, 3)).unwrap();
+        assert!(matches!(
+            tx.try_send(ticket(1, 6)),
+            Err(TrySendError::Full(_))
+        ));
+        let (next, new_rx) = endpoint(2);
+        assert!(state.publish(next));
+        assert!(retired.upgrade().is_none());
+        let mut worker = Worker {
+            state: &state,
+            inbox,
+        };
+        for _ in 0..2 {
+            assert_eq!(worker.next(deliver), Outcome::Stale);
+        }
+        tx.try_send(ticket(2, 9)).unwrap();
+        assert_eq!(worker.next(deliver), Outcome::Sent);
+        batch(9, 3, 128).verify(&new_rx);
+        expect_empty(&old_rx);
+        expect_empty(&new_rx);
+    }
+
+    #[test]
+    fn retired_failure_cannot_request_recovery_of_new_generation() {
+        let (old, _old_rx) = endpoint(1);
+        let (next, new_rx) = endpoint(2);
+        let state = State::new(old);
+        let (tx, inbox) = sync_channel(2);
+        let mut worker = Worker {
+            state: &state,
+            inbox,
+        };
+        tx.send(ticket(1, 0)).unwrap();
+        let failed = worker.next(|_, _| {
+            assert!(state.publish(next));
+            Err(())
+        });
+        assert_eq!(failed, Outcome::FailedRetired);
+        assert!(!state.recovery());
+
+        tx.send(ticket(2, 3)).unwrap();
+        assert_eq!(worker.next(|_, _| Err(())), Outcome::FailedCurrent);
+        assert!(state.recovery());
+
+        let (third, third_rx) = endpoint(3);
+        assert!(state.publish(third));
+        assert!(!state.recovery());
+        tx.send(ticket(3, 6)).unwrap();
+        assert_eq!(worker.next(deliver), Outcome::Sent);
+        batch(6, 3, 128).verify(&third_rx);
+        expect_empty(&new_rx);
+        expect_empty(&third_rx);
+    }
+
+    #[test]
+    fn stop_retires_selection_and_rejects_all_later_work() {
+        let (old, old_rx) = endpoint(1);
+        let state = State::new(old);
+        let retired = state.witness();
+        let (tx, inbox) = sync_channel(2);
+        let mut worker = Worker {
+            state: &state,
+            inbox,
+        };
+        tx.send(ticket(1, 0)).unwrap();
+        tx.send(ticket(1, 3)).unwrap();
+        let failed = worker.next(|_, _| {
+            state.stop();
+            assert!(retired.upgrade().is_some());
+            Err(())
+        });
+        assert_eq!(failed, Outcome::FailedRetired);
+        assert!(retired.upgrade().is_none());
+        assert!(!state.recovery());
+        assert_eq!(worker.next(deliver), Outcome::Stopped);
+        let (next, new_rx) = endpoint(2);
+        assert!(!state.publish(next));
+        expect_empty(&old_rx);
+        expect_empty(&new_rx);
+    }
+
+    #[test]
+    fn generations_cannot_roll_back_or_repeat() {
+        let (initial, receiver) = endpoint(2);
+        let state = State::new(initial);
+        let address = receiver.local_addr().unwrap();
+        assert!(!state.publish(connect_endpoint(1, address)));
+        assert!(!state.publish(connect_endpoint(2, address)));
+        let selected = state.select(2).unwrap();
+        assert_eq!(batch(0, 3, 128).send(&selected), 2);
+        batch(0, 3, 128).verify(&receiver);
+        expect_empty(&receiver);
+    }
+}
