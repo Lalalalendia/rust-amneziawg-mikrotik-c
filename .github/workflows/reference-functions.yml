@@ -1,0 +1,37 @@
+name: Reference function census
+on:
+  pull_request:
+    paths:
+      - 'tools/reference_functions.py'
+      - 'tools/test_reference_functions.py'
+      - 'tools/check_reference_surface.py'
+      - 'tools/reference_test_manifest.py'
+      - 'docs/reference-files.tsv'
+      - '.github/workflows/reference-functions.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  census:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Lalalalendia/amneziawg-mikrotik-c
+          ref: 299ed4f8fea83c85a96f3096c50a36eda74a0e95
+          path: reference
+          persist-credentials: false
+      - run: clang --version
+      - run: python3 -m unittest discover -s tools -p 'test_reference_functions.py' -v
+      - run: python3 tools/reference_functions.py --reference reference --out function-evidence
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: reference-function-evidence
+          path: function-evidence/
+          if-no-files-found: warn
+          retention-days: 30
