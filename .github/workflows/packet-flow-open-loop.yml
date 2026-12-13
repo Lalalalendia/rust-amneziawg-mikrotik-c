@@ -7,6 +7,7 @@ on:
       - 'tools/paired_udp.py'
       - 'examples/loopback_owner.rs'
       - 'examples/loopback_relay.rs'
+      - 'examples/loopback_batch.rs'
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,8 +37,9 @@ jobs:
           git -C reference rev-parse HEAD > results/reference
           grep -Fxq 299ed4f8fea83c85a96f3096c50a36eda74a0e95 results/reference
           make -C reference build CC=musl-gcc VERSION=299ed4f8 BUILD_DIR="$PWD/results"
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo +1.100.1 build --release --locked --target x86_64-unknown-linux-musl --example loopback_owner --example loopback_relay
-          sha256sum results/awg-proxy target/x86_64-unknown-linux-musl/release/examples/loopback_owner target/x86_64-unknown-linux-musl/release/examples/loopback_relay > results/checksums
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo +1.100.1 build --release --locked --target x86_64-unknown-linux-musl --example loopback_owner --example loopback_relay --example loopback_batch
+          cargo +1.100.1 test --locked --example loopback_batch
+          sha256sum results/awg-proxy target/x86_64-unknown-linux-musl/release/examples/loopback_owner target/x86_64-unknown-linux-musl/release/examples/loopback_relay target/x86_64-unknown-linux-musl/release/examples/loopback_batch > results/checksums
           uname -smr > results/host
           lscpu >> results/host
           musl-gcc --version >> results/host
@@ -49,7 +51,8 @@ jobs:
           trap 'cat results/driver' EXIT
           timeout 600 python3 -u tools/packet_flow_open_loop.py --reference results/awg-proxy \
             --rust target/x86_64-unknown-linux-musl/release/examples/loopback_owner \
-            --relay target/x86_64-unknown-linux-musl/release/examples/loopback_relay --wait 2>results/driver | tee results/samples.csv
+            --relay target/x86_64-unknown-linux-musl/release/examples/loopback_relay --wait \
+            --batch target/x86_64-unknown-linux-musl/release/examples/loopback_batch 2>results/driver | tee results/samples.csv
           python3 - <<'PY'
           import csv
           rows = list(csv.DictReader(open('results/samples.csv')))
