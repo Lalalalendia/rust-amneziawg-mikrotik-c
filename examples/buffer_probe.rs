@@ -35,7 +35,8 @@ impl Operation {
                 window.prepend(black_box(&[0x11; 8]))?;
                 window.append(black_box(&[0x22; 8]))?;
                 let view = black_box(window.as_bytes());
-                let checksum = view.len() + usize::from(view[0]) + usize::from(view[view.len() - 1]);
+                let checksum =
+                    view.len() + usize::from(view[0]) + usize::from(view[view.len() - 1]);
                 window.trim_front(8)?;
                 window.trim_back(8)?;
                 return Ok(checksum);
