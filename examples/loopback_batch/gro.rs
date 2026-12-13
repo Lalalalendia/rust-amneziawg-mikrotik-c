@@ -5,7 +5,7 @@ use std::net::UdpSocket;
 use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant};
 
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroize;
 
 const BUFFER: usize = 65_536;
 const CAP: usize = 1500;
@@ -22,7 +22,7 @@ struct Counts {
 }
 
 pub(super) struct Reader {
-    bytes: Zeroizing<Vec<u8>>,
+    bytes: Vec<u8>,
     cursor: usize,
     end: usize,
     segment: usize,
@@ -117,10 +117,19 @@ fn enable(socket: &UdpSocket, requested: bool) -> io::Result<bool> {
     Err(error)
 }
 
+impl Drop for Reader {
+    fn drop(&mut self) {
+        // Allocation support is disabled in zeroize; the initialized slice
+        // covers our entire fixed-size receive buffer, including any suffix
+        // left by a failed conversion or a truncated receive.
+        self.bytes.as_mut_slice().zeroize();
+    }
+}
+
 impl Reader {
     pub(super) fn new(socket: &UdpSocket, requested: bool) -> io::Result<Self> {
         Ok(Self {
-            bytes: Zeroizing::new(vec![0; BUFFER]),
+            bytes: vec![0; BUFFER],
             cursor: 0,
             end: 0,
             segment: 0,

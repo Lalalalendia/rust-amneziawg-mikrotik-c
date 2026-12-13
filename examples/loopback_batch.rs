@@ -256,8 +256,12 @@ mod linux {
                 if let Some(reader) = &mut self.gro {
                     let output = &mut self.output;
                     let (count, admitted) = reader.map::<N>(from, |index, packet| {
-                        output.lengths[index] =
-                            convert_packet(profile, encode, packet, &mut output.slots[index][..CAP])?;
+                        output.lengths[index] = convert_packet(
+                            profile,
+                            encode,
+                            packet,
+                            &mut output.slots[index][..CAP],
+                        )?;
                         Ok(())
                     })?;
                     received = count;
@@ -733,8 +737,7 @@ mod linux {
         fn gro_reader_maps_each_native_datagram_without_copying_into_input_slots() {
             let sender = UdpSocket::bind(local(0)).unwrap();
             let sink = UdpSocket::bind(local(0)).unwrap();
-            sink.set_read_timeout(Some(Duration::from_secs(1)))
-                .unwrap();
+            sink.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
             let input = socket(0, sender.local_addr().unwrap().port()).unwrap();
             let output = socket(0, sink.local_addr().unwrap().port()).unwrap();
             sender.connect(input.local_addr().unwrap()).unwrap();
