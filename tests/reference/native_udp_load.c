@@ -1,6 +1,8 @@
 /* Bounded synthetic localhost load generator/receiver for performance tests.
  * No external address or production protocol processing. */
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include <arpa/inet.h>
 #include <errno.h>
 #include <inttypes.h>
