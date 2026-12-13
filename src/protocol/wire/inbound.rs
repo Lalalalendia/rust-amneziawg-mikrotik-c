@@ -44,8 +44,7 @@ impl WireProfile {
         // The classifier used the first 12 bytes of this same datagram
         // as nonce. Reuse its first 16 stream bytes only for transport.
         // A short prefix and every other kind keep the old crypt path.
-        if let Some(bytes) =
-            stream.filter(|_| kind == MessageKind::Transport && prefix.len() >= 12)
+        if let Some(bytes) = stream.filter(|_| kind == MessageKind::Transport && prefix.len() >= 12)
         {
             let header = body.get_mut(..16).ok_or(FrameError::Size)?;
             for (byte, mask) in header.iter_mut().zip(bytes) {
