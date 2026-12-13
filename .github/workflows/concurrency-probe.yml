@@ -6,6 +6,9 @@ on:
       - 'tests/reference/concurrency_fd_probe.c'
       - 'docs/concurrency-01.md'
       - 'docs/concurrency-02.md'
+      - 'docs/concurrency-03.md'
+      - 'docs/concurrency-04.md'
+      - 'tests/concurrency_queue.rs'
       - '.github/workflows/concurrency-probe.yml'
   workflow_dispatch:
 permissions:
@@ -39,6 +42,10 @@ jobs:
         run: |
           set -o pipefail
           cargo +1.100.1 test --locked --example concurrency_probe -- --test-threads=1 | tee concurrency-evidence/rust-tests.txt
+      - name: Byte budget, partial submission and cooperative stop
+        run: |
+          set -o pipefail
+          timeout 45 cargo +1.100.1 test --locked --test concurrency_queue -- --test-threads=1 | tee concurrency-evidence/queue-tests.txt
       - name: Paired loopback cost samples
         run: |
           cargo +1.100.1 build --release --locked --example concurrency_probe
