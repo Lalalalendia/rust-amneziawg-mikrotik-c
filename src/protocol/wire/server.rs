@@ -1,7 +1,9 @@
 //! Shared server-mode wire layouts and bounded recipient MAC1 material.
 //! The caller owns session authorization; MAC1 names a recipient, not a sender.
 
-use super::profile::{Conversion, FrameError, MAX_FRAME, Material, WireProfile, derive, mac_offset};
+use super::profile::{
+    Conversion, FrameError, MAX_FRAME, Material, WireProfile, derive, mac_offset,
+};
 use crate::config::general::Mode;
 use crate::config::keys::MAX_SERVER_PEERS;
 use crate::config::profile_set::ProfileSet;

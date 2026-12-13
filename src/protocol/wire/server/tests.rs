@@ -194,7 +194,10 @@ fn full_peer_table_and_four_layouts_are_bounded() {
     config.insert("AWG_CLIENT_PUBS".into(), list);
     for stage in 2..=3 {
         for kind in 1..=4 {
-            config.insert(format!("AWG_FB{stage}_H{kind}"), (100 * (stage + 1) + kind).to_string());
+            config.insert(
+                format!("AWG_FB{stage}_H{kind}"),
+                (100 * (stage + 1) + kind).to_string(),
+            );
             config.insert(format!("AWG_FB{stage}_S{kind}"), "0".into());
         }
     }
