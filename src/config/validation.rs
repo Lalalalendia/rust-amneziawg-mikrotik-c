@@ -136,7 +136,10 @@ pub fn validate_profiles(
             return Err(ConfigError::new(missing, ErrorKind::Missing));
         }
         if profile.header_protection_requested && !has_header_key {
-            return Err(ConfigError::new(fields.header_protection, ErrorKind::Missing));
+            return Err(ConfigError::new(
+                fields.header_protection,
+                ErrorKind::Missing,
+            ));
         }
         let s4 = validate_padding(
             profile.padding,
