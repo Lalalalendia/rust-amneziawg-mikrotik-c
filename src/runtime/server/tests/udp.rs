@@ -7,8 +7,8 @@ use crate::config::general::Mode;
 use crate::protocol::wire::WireProfile;
 use crate::runtime::server::ClientApproval;
 use crate::runtime::server::udp::{ClientStep, LoopbackServer, NativeStep, UdpError};
-use crate::session::delivery::Target;
 use crate::session::Ticket;
+use crate::session::delivery::Target;
 use crate::transport::Endpoint;
 
 fn address(socket: &UdpSocket) -> SocketAddr {
@@ -188,9 +188,7 @@ fn two_real_client_sockets_receive_only_their_approved_profile_and_payload() {
                 .unwrap()
                 .capture_ingress(ticket, lab.now)
                 .unwrap();
-            socket
-                .send_to(&encode(codec, &native), lab.front)
-                .unwrap();
+            socket.send_to(&encode(codec, &native), lab.front).unwrap();
             assert!(matches!(
                 lab.client_poll(
                     socket,
@@ -236,8 +234,7 @@ fn actual_initiation_send_publishes_pending_and_response_consumes_it() {
     lab.admit(&b, 1, 1, 20);
     lab.establish(&a, &ca, first, (10, 100), 2);
     let native = handshake(1, 500, 0, 2);
-    let NativeStep::Forwarded(Some(token)) =
-        lab.native_poll(&native, Some(Target::Initiate(0)))
+    let NativeStep::Forwarded(Some(token)) = lab.native_poll(&native, Some(Target::Initiate(0)))
     else {
         panic!("initiation send not confirmed");
     };
@@ -246,13 +243,9 @@ fn actual_initiation_send_publishes_pending_and_response_consumes_it() {
     assert!(lab.server.core().unwrap().capture_pending(0, 500, lab.now) == Some(token));
     let response = handshake(2, 11, 500, 1);
     a.send_to(&encode(&ca, &response), lab.front).unwrap();
-    let ClientStep::Forwarded(ticket) = lab.client_poll(
-        &a,
-        0,
-        0,
-        &response,
-        Some(ClientApproval::Handshake(token)),
-    ) else {
+    let ClientStep::Forwarded(ticket) =
+        lab.client_poll(&a, 0, 0, &response, Some(ClientApproval::Handshake(token)))
+    else {
         panic!("correlated response not forwarded");
     };
     assert_eq!(read(&lab.native), (response, lab.back));
@@ -288,11 +281,15 @@ fn denied_and_oversize_datagrams_are_not_forwarded_and_stop_is_final() {
     a.send_to(&[0x5a; 1501], lab.front).unwrap();
     let limit = Instant::now() + Duration::from_secs(2);
     loop {
-        match lab.server.poll_client(
-            lab.now,
-            |_, _| panic!("oversize must not select"),
-            |_, _| panic!("oversize must not authorize"),
-        ).unwrap() {
+        match lab
+            .server
+            .poll_client(
+                lab.now,
+                |_, _| panic!("oversize must not select"),
+                |_, _| panic!("oversize must not authorize"),
+            )
+            .unwrap()
+        {
             ClientStep::Idle => {
                 assert!(Instant::now() < limit);
                 std::thread::yield_now();

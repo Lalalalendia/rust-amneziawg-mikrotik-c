@@ -206,16 +206,14 @@ impl Live {
         let Some(target) = approve(&message) else {
             return Ok(NativeStep::Dropped);
         };
-        let prepared = match self.core.prepare_delivery(
-            bytes,
-            target,
-            &mut self.output[..],
-            MAX_FRAME,
-            now,
-        ) {
-            Ok(plan) => plan,
-            Err(error) => return Ok(NativeStep::Rejected(error)),
-        };
+        let prepared =
+            match self
+                .core
+                .prepare_delivery(bytes, target, &mut self.output[..], MAX_FRAME, now)
+            {
+                Ok(plan) => plan,
+                Err(error) => return Ok(NativeStep::Rejected(error)),
+            };
         let (route, wire) = self
             .core
             .resolve_delivery(&prepared, now)
