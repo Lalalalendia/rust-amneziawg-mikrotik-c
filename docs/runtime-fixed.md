@@ -7,3 +7,29 @@ A poll consumes at most one packet per direction, converts into the queue's free
 The supported subset is one fixed profile with both public inputs, without a junk or CPS prelude. Server mode, missing keys and unsupported preludes are rejected before binding. See tests/fixed_adapter.rs for two live owners in opposite modes, synthetic handshakes, cookie, minimum and maximum payload, both directions, malformed admission, cleanup and repeated stop. The test passes encrypted wire datagrams between the owners through two test sockets. It is not a real WireGuard handshake or an independent AWG peer.
 
 No production entry point, router changes, permanent service or dynamic recovery are enabled by this step.
+
+## M08 remote replacement under one owner
+
+The listener, fixed local peer and codec stay in place. The owner can replace
+the remote socket for the same profile. Take a RemoteEpoch before observing
+the remote or starting a lookup. Pass it back with an independently authorized
+endpoint. Old tickets cannot redirect a restarted adapter or supersede a
+successful change. A control-plane Arc allocation per generation supplies
+identity. Tickets keep only that identity alive. Release obsolete tickets.
+
+The new connected UDP socket must open before the previous one is dropped.
+Two steady reservations become three temporarily, including failed attempts.
+A busy source port fails without changing either queue or the current remote.
+No fallback to closing the old socket first. Success clears both admitted
+queues in place and reports their packet counts. The old remote receive
+queue is dropped with its socket. A nonempty user queue costs one full
+slab clear at publication. The listener remains open, so a datagram still in
+its kernel buffer belongs to the generation active when polled. Already
+submitted UDP packets cannot be recalled.
+
+This implements the retirement rule studied in CONCURRENCY-05 using exclusive
+mutable ownership. It covers the replacement part of dial_remote and port
+retry in the pinned C proxy. Synthetic watchdog ticks, an explicit port set,
+literal resolution and 32 live changes exercise the handoff in tests.
+Blocked sends are injected in the queue tests. No autonomous service,
+profile switch, reachability proof or authorization from received traffic.

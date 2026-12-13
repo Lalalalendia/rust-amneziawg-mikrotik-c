@@ -82,6 +82,15 @@ impl UdpBridge {
         ))
     }
 
+    /// Open before retiring. The owner excludes concurrent polls. All admitted
+    /// packets belong to the old pair, even when the new address is identical.
+    pub(crate) fn replace_remote(&mut self, next: Endpoint) -> io::Result<(usize, usize)> {
+        let replacement = next.open()?;
+        let discarded = (self.outbound.discard(), self.inbound.discard());
+        self.remote = replacement;
+        Ok(discarded)
+    }
+
     /// Drive both directions once. The caller schedules further polls, including
     /// retry and expiry while a send is pending. No sleep, spin or blocking read.
     pub fn step(&mut self) -> Step {
@@ -145,3 +154,6 @@ impl UdpBridge {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -97,6 +97,18 @@ impl Queue {
         })
     }
 
+    /// Reuse storage after a remote change. The kernel queues are separate.
+    pub(super) fn discard(&mut self) -> usize {
+        let discarded = self.count;
+        if discarded != 0 {
+            self.slab.as_mut_slice().zeroize();
+            self.head = 0;
+            self.count = 0;
+            self.bytes = 0;
+        }
+        discarded
+    }
+
     fn receive(
         &mut self,
         now: Instant,

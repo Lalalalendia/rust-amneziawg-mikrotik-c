@@ -110,3 +110,23 @@ fn errors_discard_only_the_affected_datagram_and_clear_storage() {
     assert_eq!(failed.receive, Receive::Failed(ErrorKind::PermissionDenied));
     assert!(q.slab.iter().all(|byte| *byte == 0));
 }
+
+#[test]
+fn discard_clears_payload_and_accounting_without_losing_storage() {
+    let mut q = queue();
+    let now = Instant::now();
+    for _ in 0..64 {
+        q.poll(now, fill(b"abcd"), deferred);
+        q.poll(now, fill(b"ef"), deferred);
+        assert_eq!(q.discard(), 2);
+        assert_eq!(q.discard(), 0);
+        assert_eq!((q.bytes, q.count, q.head), (0, 0, 0));
+        assert_eq!(q.slab.len(), 10);
+        assert!(q.slab.iter().all(|byte| *byte == 0));
+        let sent = q.poll(now, fill(b"new"), |data| {
+            assert_eq!(data, b"new");
+            Ok(data.len())
+        });
+        assert_eq!(sent.transmit, Transmit::Sent(3));
+    }
+}
