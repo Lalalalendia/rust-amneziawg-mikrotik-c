@@ -1,0 +1,112 @@
+use super::{Limits, Queue, Receive, Transmit};
+use std::io::{self, ErrorKind};
+use std::time::{Duration, Instant};
+
+fn queue() -> Queue {
+    Queue::new(Limits {
+        slots: 2,
+        max_payload: 4,
+        max_age: Duration::from_secs(1),
+    })
+    .unwrap()
+}
+
+fn deferred(_: &[u8]) -> io::Result<usize> {
+    Err(ErrorKind::WouldBlock.into())
+}
+
+fn fill(data: &[u8]) -> impl FnOnce(&mut [u8]) -> io::Result<usize> + '_ {
+    move |slot| {
+        assert!(slot.iter().all(|byte| *byte == 0));
+        slot[..data.len()].copy_from_slice(data);
+        Ok(data.len())
+    }
+}
+
+#[test]
+fn full_queue_stops_reading_and_retries_only_the_head() {
+    let mut q = queue();
+    let now = Instant::now();
+    for _ in 0..500 {
+        let first = q.poll(now, fill(b"abcd"), deferred);
+        assert_eq!(first.transmit, Transmit::Deferred(ErrorKind::WouldBlock));
+        assert_eq!(first.pending_bytes, 4);
+        let full = q.poll(now, fill(b"ef"), |data| {
+            assert_eq!(data, b"abcd");
+            Err(ErrorKind::Interrupted.into())
+        });
+        assert_eq!((full.pending, full.pending_bytes), (2, 6));
+        let sent = q.poll(
+            now,
+            |_| panic!("full queue read"),
+            |data| {
+                assert_eq!(data, b"abcd");
+                Ok(data.len())
+            },
+        );
+        assert_eq!(sent.receive, Receive::Backpressure);
+        assert_eq!(sent.transmit, Transmit::Sent(4));
+        let rest = q.poll(
+            now,
+            |_| Err(ErrorKind::WouldBlock.into()),
+            |data| {
+                assert_eq!(data, b"ef");
+                Ok(data.len())
+            },
+        );
+        assert_eq!((rest.pending, rest.pending_bytes), (0, 0));
+    }
+}
+
+#[test]
+fn expiry_is_inclusive_and_never_resubmits_a_partial_datagram() {
+    let mut q = queue();
+    let now = Instant::now();
+    q.poll(now, fill(b"one"), deferred);
+    let expired = q.poll(now + Duration::from_secs(1), fill(b"two"), |_| {
+        panic!("expired send")
+    });
+    assert_eq!(expired.transmit, Transmit::Expired(3));
+    let short = q.poll(now + Duration::from_secs(1), fill(b""), |packet| {
+        assert_eq!(packet, b"two");
+        Ok(1)
+    });
+    assert_eq!(short.transmit, Transmit::ShortWrite(1));
+    assert_eq!((short.pending, short.pending_bytes), (1, 0));
+    let empty = q.poll(
+        now + Duration::from_secs(1),
+        |_| Err(ErrorKind::WouldBlock.into()),
+        |packet| {
+            assert!(packet.is_empty());
+            Ok(0)
+        },
+    );
+    assert_eq!(empty.transmit, Transmit::Sent(0));
+    assert_eq!(empty.pending, 0);
+}
+
+#[test]
+fn errors_discard_only_the_affected_datagram_and_clear_storage() {
+    let mut q = queue();
+    let now = Instant::now();
+    q.poll(now, fill(b"old"), deferred);
+    let result = q.poll(now, fill(b"large"), |_| {
+        Err(ErrorKind::ConnectionRefused.into())
+    });
+    assert_eq!(result.receive, Receive::Oversized);
+    assert_eq!(
+        result.transmit,
+        Transmit::Failed(ErrorKind::ConnectionRefused)
+    );
+    assert_eq!(result.pending, 0);
+    let failed = q.poll(
+        now,
+        |slot| {
+            slot.fill(99);
+            Err(ErrorKind::PermissionDenied.into())
+        },
+        |_| panic!("failed read"),
+    );
+    assert_eq!(failed.receive, Receive::Failed(ErrorKind::PermissionDenied));
+    assert!(q.slab.iter().all(|byte| *byte == 0));
+}
