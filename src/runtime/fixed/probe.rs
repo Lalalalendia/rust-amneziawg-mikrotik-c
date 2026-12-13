@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 use super::family::{WINDOW, replied};
-use super::{ComponentError, Discarded, FixedAdapter, Poll, RemoteEpoch, ReplaceError, WireProfile};
+use super::{ComponentError, Discarded, FixedAdapter, Poll, RemoteEpoch, ReplaceError};
 use crate::dns::Candidates;
 use crate::protocol::native::{INITIATION_BYTES, NativeHeader, NativeMessage};
 use crate::transport::{Endpoint, Port};
@@ -282,7 +282,7 @@ impl Probe {
         let port = self.port.take().ok_or(ReplaceError::Stale)?;
         if let Some(stage) = self.stage {
             let bank = live.alternatives.as_mut().ok_or(ReplaceError::Stale)?;
-            let candidate = bank.take(stage).map_err(|error| error.into_replace())?;
+            let candidate = bank.take(stage).ok_or(ReplaceError::Stale)?;
             let old = mem::replace(&mut live.profile, candidate);
             bank.commit(stage, old);
         }

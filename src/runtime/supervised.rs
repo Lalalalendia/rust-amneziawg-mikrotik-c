@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use super::component::ComponentError;
 use super::fixed::{Discarded, FixedAdapter, Poll, RemoteEpoch, ReplaceError};
 use super::lifecycle::StopReason;
-use super::refresh::{Refresh, RefreshStatus, RouteChoice};
+use super::refresh::{ProfileTrial, Refresh, RefreshStatus, RouteChoice};
 use crate::config::general::GeneralConfig;
 use crate::dns::{Candidates, LookupError};
 use crate::failover::watchdog::{Activity, Decision, Watchdog};
@@ -34,7 +34,7 @@ pub struct Supervised {
     pending: Option<Decision>,
     refresh: Option<Refresh>,
     verify_profiles: bool,
-    profile_trial: Option<profile_trial::Trial>,
+    profile_trial: Option<ProfileTrial>,
 }
 
 impl Supervised {
@@ -142,7 +142,10 @@ impl Supervised {
         choose: impl FnOnce(Candidates) -> Option<Endpoint>,
     ) -> (RefreshStatus, Option<Poll>) {
         if let Err(error) = self.cancel_profile_trial() {
-            return (RefreshStatus::HandoffFailed(ReplaceError::Accounting(error)), None);
+            return (
+                RefreshStatus::HandoffFailed(ReplaceError::Accounting(error)),
+                None,
+            );
         }
         let status = match &mut self.refresh {
             None => RefreshStatus::Disabled,
@@ -163,7 +166,10 @@ impl Supervised {
         approve: impl FnMut(SocketAddr, &[u8]) -> bool,
     ) -> (RefreshStatus, Option<Poll>) {
         if let Err(error) = self.cancel_profile_trial() {
-            return (RefreshStatus::HandoffFailed(ReplaceError::Accounting(error)), None);
+            return (
+                RefreshStatus::HandoffFailed(ReplaceError::Accounting(error)),
+                None,
+            );
         }
         let (status, poll) = match &mut self.refresh {
             None => (RefreshStatus::Disabled, self.adapter.step()),
@@ -203,7 +209,9 @@ impl Supervised {
         } else if let Some(trial) = &self.profile_trial {
             return Ok(Update::Probing(Decision::SwitchProfile(trial.stage)));
         }
-        let decision = self.pending.unwrap_or_else(|| self.watchdog.propose(sample));
+        let decision = self
+            .pending
+            .unwrap_or_else(|| self.watchdog.propose(sample));
         if !matches!(
             decision,
             Decision::Reconnect | Decision::RetryPort { .. } | Decision::SwitchProfile(_)

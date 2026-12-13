@@ -2,14 +2,9 @@
 
 use super::super::fixed::probe::{Probe, Verdict};
 use super::{
-    Candidates, ComponentError, Decision, Endpoint, FixedAdapter, Instant, Poll, RefreshStatus,
-    RemoteEpoch, ReplaceError, RouteChoice, SocketAddr, Supervised,
+    Candidates, ComponentError, Decision, Endpoint, FixedAdapter, Instant, Poll, ProfileTrial,
+    RefreshStatus, RemoteEpoch, ReplaceError, RouteChoice, SocketAddr, Supervised,
 };
-
-pub(super) struct Trial {
-    pub(super) stage: u8,
-    probe: Box<Probe>,
-}
 
 impl Supervised {
     /// Explicit opt-in to a verified fallback policy. The legacy fallback
@@ -35,7 +30,7 @@ impl Supervised {
         now: Instant,
     ) -> Result<(), ReplaceError> {
         let probe = Probe::open_profile(&mut self.adapter, epoch, usize::from(stage), endpoint, now)?;
-        self.profile_trial = Some(Trial { stage, probe });
+        self.profile_trial = Some(ProfileTrial { stage, probe });
         Ok(())
     }
 
@@ -78,7 +73,7 @@ impl Supervised {
 
     fn finish_profile(
         &mut self,
-        trial: Trial,
+        trial: ProfileTrial,
         verdict: Result<Verdict, ReplaceError>,
     ) -> Result<RefreshStatus, ReplaceError> {
         if matches!(verdict, Ok(Verdict::Approved)) {
@@ -89,7 +84,10 @@ impl Supervised {
             self.pending = None;
             return Ok(RefreshStatus::ProfileReplaced(discarded));
         }
-        trial.probe.cancel(&mut self.adapter).map_err(ReplaceError::Accounting)?;
+        trial
+            .probe
+            .cancel(&mut self.adapter)
+            .map_err(ReplaceError::Accounting)?;
         verdict?;
         // A silent/declined candidate is never committed. Try the next
         // inactive stage only on a later complete observation.

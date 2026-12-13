@@ -160,11 +160,8 @@ fn pending_profile_is_not_committed_and_reply_cancels_it() {
     let (_client, local) = peer();
     let (_remote, first) = peer();
     let (_backup, second) = peer();
-    let owner = FixedAdapter::bind_fallback(
-        pair(local, first),
-        &profiles(&chain(2), Mode::Normal),
-    )
-    .unwrap();
+    let owner = FixedAdapter::bind_fallback(pair(local, first), &profiles(&chain(2), Mode::Normal))
+        .unwrap();
     let start = Instant::now();
     let mut service = Supervised::new_fallback(owner, 60, 10, false, start).unwrap();
     let epoch = service.adapter().remote_epoch().unwrap();
@@ -216,11 +213,8 @@ fn failed_bind_retries_same_stage_then_cycles_without_skipping() {
     let (_client, local) = peer();
     let (_remote, first) = peer();
     let (_backup, second) = peer();
-    let owner = FixedAdapter::bind_fallback(
-        pair(local, first),
-        &profiles(&chain(2), Mode::Normal),
-    )
-    .unwrap();
+    let owner = FixedAdapter::bind_fallback(pair(local, first), &profiles(&chain(2), Mode::Normal))
+        .unwrap();
     let start = Instant::now();
     let mut service = Supervised::new_fallback(owner, 60, 5, false, start).unwrap();
     let original = service.adapter().addresses().unwrap();
