@@ -14,6 +14,7 @@ use crate::failover::watchdog::{Activity, Decision, Watchdog};
 use crate::transport::Endpoint;
 
 pub mod driver;
+pub mod ports;
 mod profile_trial;
 
 const INTERVAL: Duration = Duration::from_secs(5);

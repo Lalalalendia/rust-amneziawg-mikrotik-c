@@ -21,6 +21,16 @@ pub trait ControlPolicy {
     }
     fn activity(&self, now: Instant, current: &RemoteEpoch) -> Option<(RemoteEpoch, Activity)>;
     fn choose_recovery(&self, decision: Decision) -> Option<Endpoint>;
+
+    /// Optional context-aware selection. The address is the actual current
+    /// peer, not the previously proposed or locally bound socket address.
+    fn choose_recovery_from(
+        &self,
+        decision: Decision,
+        _current: SocketAddr,
+    ) -> Option<Endpoint> {
+        self.choose_recovery(decision)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -83,8 +93,12 @@ impl Turn {
             self.counts.missing_observations = self.counts.missing_observations.saturating_add(1);
             return Ok(());
         };
+        let peer = service
+            .adapter()
+            .remote_peer()
+            .ok_or(ComponentError::AdmissionClosed)?;
         match service.observe(&epoch, now, sample, |decision| {
-            policy.choose_recovery(decision)
+            policy.choose_recovery_from(decision, peer)
         }) {
             Ok(Update::Replaced(_, _)) => {
                 self.counts.recovery_handoffs = self.counts.recovery_handoffs.saturating_add(1);
