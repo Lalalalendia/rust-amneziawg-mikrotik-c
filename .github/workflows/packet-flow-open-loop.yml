@@ -13,7 +13,7 @@ permissions:
 jobs:
   open-loop:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -47,13 +47,13 @@ jobs:
         run: |
           set -euo pipefail
           trap 'cat results/driver' EXIT
-          timeout 480 python3 -u tools/packet_flow_open_loop.py --reference results/awg-proxy \
+          timeout 600 python3 -u tools/packet_flow_open_loop.py --reference results/awg-proxy \
             --rust target/x86_64-unknown-linux-musl/release/examples/loopback_owner \
-            --relay target/x86_64-unknown-linux-musl/release/examples/loopback_relay 2>results/driver | tee results/samples.csv
+            --relay target/x86_64-unknown-linux-musl/release/examples/loopback_relay --wait 2>results/driver | tee results/samples.csv
           python3 - <<'PY'
           import csv
           rows = list(csv.DictReader(open('results/samples.csv')))
-          assert len(rows) == 72
+          assert len(rows) == 96
           keys = set()
           for row in rows:
               key = tuple(row[k] for k in ('sample', 'backend', 'direction', 'bytes', 'target_pps'))
