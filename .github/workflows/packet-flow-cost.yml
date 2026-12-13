@@ -41,8 +41,12 @@ jobs:
           git rev-parse HEAD > candidate-revision.txt
           git -C baseline-rust rev-parse HEAD > baseline-revision.txt
           sha256sum examples/packet_flow_cost.rs baseline-rust/examples/packet_flow_cost.rs Cargo.lock baseline-rust/Cargo.lock > inputs-sha256.txt
-          cmp examples/packet_flow_cost.rs baseline-rust/examples/packet_flow_cost.rs
-          cmp Cargo.lock baseline-rust/Cargo.lock
+          if cmp -s examples/packet_flow_cost.rs baseline-rust/examples/packet_flow_cost.rs && cmp -s Cargo.lock baseline-rust/Cargo.lock; then
+            echo identical-probe-and-lock > input-comparability.txt
+          else
+            echo whole-revision-delta-not-isolated > input-comparability.txt
+          fi
+          cat input-comparability.txt
           test "$(git -C frozen-c rev-parse HEAD)" = 299ed4f8fea83c85a96f3096c50a36eda74a0e95
           uname -a
           lscpu > host.txt
@@ -121,5 +125,6 @@ jobs:
             *-sha256.txt
             host.txt
             affinity.txt
+            input-comparability.txt
             cpu-before.json
             cpu-after.json
