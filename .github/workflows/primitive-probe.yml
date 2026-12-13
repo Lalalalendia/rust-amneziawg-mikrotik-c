@@ -6,6 +6,8 @@ on:
       - 'examples/primitive_probe.rs'
       - 'tests/reference/primitive_probe.c'
       - 'tools/primitive_probe.py'
+      - 'tools/primitive_allocation.py'
+      - 'src/config/keys.rs'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/primitive-probe.yml'
@@ -15,7 +17,7 @@ permissions:
 jobs:
   compare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -27,7 +29,14 @@ jobs:
           path: reference
           persist-credentials: false
       - run: rustup toolchain install 1.100.1 --profile minimal
-      - run: python3 tools/primitive_probe.py --reference reference --out primitive-evidence
+      - name: Install external allocation observer
+        run: |
+          if ! command -v valgrind >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends valgrind
+          fi
+          valgrind --version
+      - run: python3 tools/primitive_probe.py --reference reference --out primitive-evidence --allocations
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
