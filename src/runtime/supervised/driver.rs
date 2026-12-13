@@ -38,7 +38,11 @@ pub trait ControlPolicy {
     }
 
     /// Independently authorize an exact returned endpoint. Default deny.
-    fn choose_resolved_recovery(&self, _decision: Decision, _answer: Candidates) -> Option<Endpoint> {
+    fn choose_resolved_recovery(
+        &self,
+        _decision: Decision,
+        _answer: Candidates,
+    ) -> Option<Endpoint> {
         None
     }
 }

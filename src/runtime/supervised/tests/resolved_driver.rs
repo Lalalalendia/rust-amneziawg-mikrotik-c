@@ -122,9 +122,7 @@ fn old_route_reply_cancels_pending_lookup_in_continuous_turn() {
     let mut turn = Turn::new(&lab.service);
     let now = lab.now + Duration::from_secs(5);
     turn.step(&mut lab.service, now, &policy).unwrap();
-    lab.client
-        .send_to(&packet(4, 21, 48), lab.front)
-        .unwrap();
+    lab.client.send_to(&packet(4, 21, 48), lab.front).unwrap();
     turn.step(&mut lab.service, now, &policy).unwrap();
     assert_eq!(read(&lab.old), (packet(104, 21, 48), lab.back));
 

@@ -263,8 +263,10 @@ def measure(binary, backend, cpus, direction, size, rate, identity=False, native
             params["AWG_TEST_WAIT"] = "1"
         if backend == "batch_wait":
             params["AWG_TEST_BATCH_WAIT"] = "1"
-        if backend == "mapped_batch_wait":
+        if backend in ("mapped_batch_wait", "mapped_batch_drain"):
             params["AWG_TEST_BATCH_MAP"] = "1"
+        if backend == "mapped_batch_drain":
+            params["AWG_TEST_BATCH_DRAIN"] = "1"
         if backend == "inplace_batch_wait":
             params["AWG_TEST_BATCH_INPLACE"] = "1"
         if backend != "c":
@@ -304,14 +306,19 @@ def main():
     parser.add_argument("--mapped-batch", action="store_true", help="compare real codec in batch wait mode")
     parser.add_argument("--fixed-headers", action="store_true", help="use H1-H4 100/200/300/400 in mapped comparison")
     parser.add_argument("--inplace-batch", action="store_true", help="compare checked in-place transport with copying batch")
+    parser.add_argument("--drain", action="store_true", help="include bounded direction drain")
     args = parser.parse_args()
+    if args.drain and not args.mapped_batch:
+        parser.error("--drain requires --mapped-batch")
     if args.inplace_batch and not args.mapped_batch:
         parser.error("--inplace-batch requires --mapped-batch")
     if args.mapped_batch and (not args.batch or not args.native_driver):
         parser.error("--mapped-batch requires --batch and --native-driver")
     if args.fixed_headers and not args.mapped_batch:
         parser.error("--fixed-headers requires --mapped-batch")
-    cpus = sorted(os.sched_getaffinity(0))
+    from packet_flow_topology import choose_cpus
+
+    cpus = choose_cpus()
     if len(cpus) < 3:
         raise RuntimeError("three logical CPUs required")
     os.sched_setaffinity(0, {cpus[0]})
@@ -335,6 +342,8 @@ def main():
                   ("wait", args.rust), ("mapped_batch_wait", args.batch)]
         if args.inplace_batch:
             owners.append(("inplace_batch_wait", args.batch))
+        if args.drain:
+            owners.append(("mapped_batch_drain", args.batch))
         identity = not args.fixed_headers
         if identity:
             owners.append(("batch_wait", args.batch))

@@ -17,6 +17,23 @@ mod linux {
     const SLOTS: usize = 8;
     const CAP: usize = 1500;
     const STRIDE: usize = CAP + 1;
+    const DRAIN_BATCHES: usize = 4;
+
+    // Continue only after a full batch was received and fully transmitted.
+    // Always return to the outer scheduler within a bounded number of steps.
+    fn drain_ready_batches(
+        mut step: impl FnMut() -> io::Result<(usize, usize)>,
+    ) -> io::Result<usize> {
+        let mut progress = 0;
+        for _ in 0..DRAIN_BATCHES {
+            let (received, sent) = step()?;
+            progress += received + sent;
+            if received != SLOTS || sent != received {
+                break;
+            }
+        }
+        Ok(progress)
+    }
 
     struct Batch {
         slots: [[u8; STRIDE]; SLOTS],
@@ -203,13 +220,13 @@ mod linux {
             Ok(())
         }
 
-        fn step(
+        fn step_counts(
             &mut self,
             from: &UdpSocket,
             to: &UdpSocket,
             profile: &WireProfile,
             encode: bool,
-        ) -> io::Result<usize> {
+        ) -> io::Result<(usize, usize)> {
             let mut received = 0;
             if self.output.empty() {
                 received = self.input.receive(from)?;
@@ -217,7 +234,28 @@ mod linux {
                     self.convert(profile, encode)?;
                 }
             }
-            Ok(received + self.output.transmit(to)?)
+            Ok((received, self.output.transmit(to)?))
+        }
+
+        fn step(
+            &mut self,
+            from: &UdpSocket,
+            to: &UdpSocket,
+            profile: &WireProfile,
+            encode: bool,
+        ) -> io::Result<usize> {
+            let (received, sent) = self.step_counts(from, to, profile, encode)?;
+            Ok(received + sent)
+        }
+
+        fn step_drained(
+            &mut self,
+            from: &UdpSocket,
+            to: &UdpSocket,
+            profile: &WireProfile,
+            encode: bool,
+        ) -> io::Result<usize> {
+            drain_ready_batches(|| self.step_counts(from, to, profile, encode))
         }
     }
 
@@ -343,10 +381,16 @@ mod linux {
         }
         let mut outbound = MappedBatch::new();
         let mut inbound = MappedBatch::new();
+        let drain = std::env::var_os("AWG_TEST_BATCH_DRAIN").is_some();
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(20) {
-            let progress = outbound.step(local, remote, &profile, true)?
-                + inbound.step(remote, local, &profile, false)?;
+            let progress = if drain {
+                outbound.step_drained(local, remote, &profile, true)?
+                    + inbound.step_drained(remote, local, &profile, false)?
+            } else {
+                outbound.step(local, remote, &profile, true)?
+                    + inbound.step(remote, local, &profile, false)?
+            };
             if progress == 0 && outbound.output.empty() && inbound.output.empty() {
                 wait_readable(local, remote)?;
             }
@@ -454,6 +498,44 @@ mod linux {
             packet[4..8].copy_from_slice(&1u32.to_le_bytes());
             packet[8..16].copy_from_slice(&sequence.to_le_bytes());
             packet
+        }
+
+        #[test]
+        fn drain_caps_full_batches_and_stops_on_partial_progress() {
+            let mut calls = 0;
+            let progress = drain_ready_batches(|| {
+                calls += 1;
+                Ok((SLOTS, SLOTS))
+            })
+            .unwrap();
+            assert_eq!(calls, DRAIN_BATCHES);
+            assert_eq!(progress, 2 * SLOTS * DRAIN_BATCHES);
+            for (received, sent) in [(0, 0), (1, 1), (SLOTS, 3), (0, 3)] {
+                let mut calls = 0;
+                let progress = drain_ready_batches(|| {
+                    calls += 1;
+                    Ok((received, sent))
+                })
+                .unwrap();
+                assert_eq!(calls, 1);
+                assert_eq!(progress, received + sent);
+            }
+        }
+
+        #[test]
+        fn drain_propagates_io_failure() {
+            let mut calls = 0;
+            let error = drain_ready_batches(|| {
+                calls += 1;
+                if calls == 1 {
+                    Ok((SLOTS, SLOTS))
+                } else {
+                    Err(ErrorKind::ConnectionReset.into())
+                }
+            })
+            .unwrap_err();
+            assert_eq!(calls, 2);
+            assert_eq!(error.kind(), ErrorKind::ConnectionReset);
         }
 
         #[test]

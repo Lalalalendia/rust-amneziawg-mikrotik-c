@@ -14,6 +14,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'tools/native_udp_driver.py'
+      - 'tools/packet_flow_topology.py'
       - 'tests/reference/native_udp_load.c'
   workflow_dispatch:
 permissions:
@@ -40,6 +41,8 @@ jobs:
       - name: Build both implementations
         run: |
           mkdir results
+          python3 tools/packet_flow_topology.py
+          python3 tools/packet_flow_topology.py --snapshot > results/cpu-before.json
           git rev-parse HEAD > results/owner
           git -C reference rev-parse HEAD > results/reference
           grep -Fxq 299ed4f8fea83c85a96f3096c50a36eda74a0e95 results/reference
@@ -55,6 +58,7 @@ jobs:
           sha256sum results/awg-proxy target/x86_64-unknown-linux-musl/release/examples/loopback_owner target/x86_64-unknown-linux-musl/release/examples/loopback_relay target/x86_64-unknown-linux-musl/release/examples/loopback_batch > results/checksums
           uname -smr > results/host
           lscpu >> results/host
+          lscpu -e=CPU,CORE,SOCKET,NODE,ONLINE >> results/host
           musl-gcc --version >> results/host
           dpkg-query -W musl musl-dev >> results/host
           rustc +1.100.1 -Vv >> results/host
@@ -65,17 +69,17 @@ jobs:
           for profile in identity fixed; do
             extra=()
             if [ "$profile" = fixed ]; then extra+=(--fixed-headers); fi
-            timeout 660 python3 -u tools/packet_flow_open_loop.py --reference results/awg-proxy \
+            timeout 780 python3 -u tools/packet_flow_open_loop.py --reference results/awg-proxy \
               --rust target/x86_64-unknown-linux-musl/release/examples/loopback_owner \
               --batch target/x86_64-unknown-linux-musl/release/examples/loopback_batch \
-              --native-driver /tmp/native_udp_load --mapped-batch --inplace-batch "${extra[@]}" 2>>results/driver | tee "results/samples-$profile.csv"
+              --native-driver /tmp/native_udp_load --mapped-batch --inplace-batch --drain "${extra[@]}" 2>>results/driver | tee "results/samples-$profile.csv"
           done
           python3 - <<'PY'
           import csv
           from itertools import product
           for profile in ('identity', 'fixed'):
               rows = list(csv.DictReader(open(f'results/samples-{profile}.csv')))
-              backends = ['c', 'rust', 'wait', 'mapped_batch_wait', 'inplace_batch_wait']
+              backends = ['c', 'rust', 'wait', 'mapped_batch_wait', 'inplace_batch_wait', 'mapped_batch_drain']
               if profile == 'identity':
                   backends.append('batch_wait')
               expected = set(product(('0','1'), backends, ('outbound','inbound'),
@@ -100,6 +104,11 @@ jobs:
                       assert n['loss'] == n['owner_rx_drop_delta'] + n['receiver_rx_drop_delta'] + n['unattributed_loss']
               assert keys == expected
           PY
+      - name: Record final guest CPU observations
+        if: always()
+        run: |
+          mkdir -p results
+          python3 tools/packet_flow_topology.py --snapshot > results/cpu-after.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
