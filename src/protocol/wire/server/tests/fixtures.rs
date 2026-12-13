@@ -51,4 +51,3 @@ pub(super) fn handshake(kind: u32, public: &[u8; 32]) -> Vec<u8> {
     bytes[offset..offset + 16].copy_from_slice(&mac);
     bytes
 }
-
