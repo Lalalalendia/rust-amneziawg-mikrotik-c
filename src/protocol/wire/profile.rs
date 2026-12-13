@@ -28,7 +28,7 @@ pub struct Conversion {
     pub prelude_required: bool,
 }
 
-type Material = Zeroizing<[u8; 32]>;
+pub(super) type Material = Zeroizing<[u8; 32]>;
 
 pub struct WireProfile {
     pub(super) headers: [NumberRange; 4],
@@ -41,7 +41,7 @@ pub struct WireProfile {
     pub(super) prelude: bool,
 }
 
-fn derive(public: &[u8; 32]) -> Option<Material> {
+pub(super) fn derive(public: &[u8; 32]) -> Option<Material> {
     (*public != [0; 32]).then(|| Zeroizing::new(blake2s256_parts(&[b"mac1----", public])))
 }
 
