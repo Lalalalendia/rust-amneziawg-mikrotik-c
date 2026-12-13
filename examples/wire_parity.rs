@@ -176,4 +176,57 @@ mod tests {
             assert!(output[packet.length..].iter().all(|n| *n == 0x81));
         }
     }
+    fn check_decoder(rx: &super::WireProfile, wire: &[u8], capacity: usize) -> bool {
+        use awg_proxy_rust::protocol::native::NativeMessage;
+        let mut output = [0x6d; 1502];
+        let result = rx.decode(wire, &mut output[1..=capacity]);
+        let written = if let Ok(frame) = result {
+            assert!(frame.length <= capacity && frame.length <= 1500);
+            let native = NativeMessage::parse(&output[1..=frame.length], 1500).unwrap();
+            assert_eq!(native.kind(), frame.kind);
+            frame.length
+        } else {
+            0
+        };
+        assert_eq!(output[0], 0x6d);
+        assert!(output[written + 1..].iter().all(|byte| *byte == 0x6d));
+        result.is_ok()
+    }
+
+    #[test]
+    fn bounded_mutations_respect_the_output_window_for_every_profile() {
+        let mut attempts = 0;
+        for (id, padding) in PADS.iter().enumerate() {
+            for mode in [Mode::Normal, Mode::Reverse] {
+                let rx = profile(id, mode, false);
+                let mut wire = [0x21; 1501];
+                for (offset, start) in padding.iter().copied().enumerate() {
+                    let kind = u32::try_from(offset + 1).unwrap();
+                    let header = if id == 0 { kind } else { kind * 100 };
+                    wire[start..start + 4].copy_from_slice(&header.to_le_bytes());
+                    let native = [148, 92, 64, 32][offset];
+                    let length = start + native;
+                    for size in [0, start, length - 1, length, length + 1, 1500, 1501] {
+                        for limit in [0, native - 1, native, 1500] {
+                            let ok = check_decoder(&rx, &wire[..size], limit);
+                            if size > 1500 || limit == 0 {
+                                assert!(!ok);
+                            }
+                            attempts += 1;
+                        }
+                    }
+                    for pos in [0, start, start + 3, length - 1] {
+                        for bit in 0..8 {
+                            wire[pos] ^= 1 << bit;
+                            check_decoder(&rx, &wire[..length], 1500);
+                            wire[pos] ^= 1 << bit;
+                            attempts += 1;
+                        }
+                    }
+                    wire[start..start + 4].fill(0x21);
+                }
+            }
+        }
+        assert_eq!(attempts, 3360);
+    }
 }
