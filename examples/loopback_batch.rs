@@ -554,8 +554,8 @@ mod linux {
             let mut slot = [0; STRIDE];
             let mut scratch = [0; CAP];
             slot[..handshake.len()].copy_from_slice(&handshake);
-            let length = convert_slot(&profile, true, &mut slot, handshake.len(), &mut scratch)
-                .unwrap();
+            let length =
+                convert_slot(&profile, true, &mut slot, handshake.len(), &mut scratch).unwrap();
             assert_eq!(length, encoded.length);
             assert_eq!(&slot[..length], &saved[..length]);
             assert_eq!(scratch, [0; CAP]);
@@ -565,16 +565,8 @@ mod linux {
             ] {
                 let mut packet = native_packet(1);
                 let before = packet;
-                assert!(
-                    !profile
-                        .try_encode_transport_in_place(&mut packet)
-                        .unwrap()
-                );
-                assert!(
-                    !profile
-                        .try_decode_transport_in_place(&mut packet)
-                        .unwrap()
-                );
+                assert!(!profile.try_encode_transport_in_place(&mut packet).unwrap());
+                assert!(!profile.try_decode_transport_in_place(&mut packet).unwrap());
                 assert_eq!(packet, before);
             }
         }
@@ -592,11 +584,15 @@ mod linux {
                 let mut out = [0; CAP];
                 assert_eq!(
                     profile.try_encode_transport_in_place(&mut native[..length]),
-                    profile.encode(&original_native[..length], &mut out, CAP).map(|_| true)
+                    profile
+                        .encode(&original_native[..length], &mut out, CAP)
+                        .map(|_| true)
                 );
                 assert_eq!(
                     profile.try_decode_transport_in_place(&mut wire[..length]),
-                    profile.decode(&original_wire[..length], &mut out).map(|_| true)
+                    profile
+                        .decode(&original_wire[..length], &mut out)
+                        .map(|_| true)
                 );
                 assert_eq!(native, original_native);
                 assert_eq!(wire, original_wire);
