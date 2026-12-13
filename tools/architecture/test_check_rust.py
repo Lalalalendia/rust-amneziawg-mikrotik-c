@@ -157,5 +157,34 @@ class RulesTests(unittest.TestCase):
                 inventory(root, crates)
 
 
+    def test_custom_source_paths_block_production_inventory(self):
+        for source in (
+            '#[path = "../extra.rs"] mod config;',
+            '#[cfg_attr(unix, path = "../extra.rs")] mod config;',
+            '#[cfg(test)] mod t { #[path = "hidden.rs"] mod sample; }',
+            '#[cfg_attr(unix, cfg_attr(test, path = "nested.rs"))] mod config;',
+        ):
+            with self.subTest(source=source):
+                report = self.evaluate({"src/lib.rs": source})
+                self.assertTrue(any(
+                    key.startswith("source-boundary:src/lib.rs:")
+                    and key.endswith(":custom-module-path")
+                    for key in report["violations"]
+                ))
+
+    def test_direct_source_include_is_blocked_but_data_includes_are_not(self):
+        report = self.evaluate({
+            "src/lib.rs": 'include!("source.rs");\nconst DATA: &str = include_str!("x");',
+        })
+        keys = [key for key in report["violations"] if key.startswith("source-boundary:")]
+        self.assertEqual(keys, ["source-boundary:src/lib.rs:1:source-include"])
+        report = self.evaluate({
+            "src/lib.rs": 'const DATA: &[u8] = include_bytes!("fixture.bin");',
+            "tests/example.rs": '#[path = "example/helper.rs"] mod helper;',
+            "tests/example/helper.rs": "pub fn example() {}",
+        })
+        self.assertEqual(report["violations"], {})
+
+
 if __name__ == "__main__":
     unittest.main()
