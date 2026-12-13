@@ -52,7 +52,10 @@ fn metadata(header: &libc::msghdr, control: &[usize]) -> io::Result<Option<i32>>
     if header.msg_flags & (libc::MSG_TRUNC | libc::MSG_CTRUNC) != 0 {
         return Err(ErrorKind::InvalidData.into());
     }
-    let used = header.msg_controllen as usize;
+    let used = header.msg_controllen;
+    // Linux musl exposes socklen_t here, while glibc already uses size_t.
+    #[cfg(target_env = "musl")]
+    let used = used as usize;
     if used == 0 {
         return Ok(None);
     }
