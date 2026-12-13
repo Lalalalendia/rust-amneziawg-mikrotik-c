@@ -1,3 +1,4 @@
-//! Structural protocol model. No authentication, transformation or forwarding.
+//! Structural protocol model and bounded single-datagram conversion.
 
 pub mod native;
+pub mod wire;

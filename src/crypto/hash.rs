@@ -26,3 +26,10 @@ pub fn blake2s128_mac(key: &[u8; 32], data: &[u8]) -> [u8; 16] {
     Mac::update(&mut mac, data);
     mac.finalize().into_bytes().into()
 }
+
+/// Check a fixed-width tag using the MAC implementation's verification path.
+pub fn verify_blake2s128(key: &[u8; 32], data: &[u8], tag: &[u8]) -> bool {
+    let mut mac = <Blake2sMac<U16> as KeyInit>::new(key.into());
+    Mac::update(&mut mac, data);
+    mac.verify_slice(tag).is_ok()
+}
