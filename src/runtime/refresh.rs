@@ -11,7 +11,7 @@ use super::fixed::{Discarded, FixedAdapter, Poll, RemoteEpoch, ReplaceError};
 use crate::config::endpoint::{Host, RemoteEndpoint};
 use crate::config::general::{GeneralConfig, Mode};
 use crate::dns::{Candidates, LookupError, Query, Resolver, Rotation};
-use crate::failover::watchdog::DnsChange;
+use crate::failover::watchdog::{Decision, DnsChange};
 use crate::transport::Endpoint;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -30,12 +30,20 @@ pub enum RefreshStatus {
     ProfileProbing,
     ProfileExpired,
     ProfileReplaced(Discarded),
+    RecoveryResolving,
+    RecoveryReplaced(Discarded),
 }
 
 /// A separately authorized candidate-profile trial shares the same probe.
 pub(super) struct ProfileTrial {
     pub(super) stage: u8,
     pub(super) probe: Box<Probe>,
+}
+
+pub(super) struct RecoveryAnswer {
+    pub(super) epoch: RemoteEpoch,
+    pub(super) decision: Decision,
+    pub(super) candidates: Candidates,
 }
 
 pub(super) struct Refresh {
@@ -45,6 +53,7 @@ pub(super) struct Refresh {
     timeout: Duration,
     last: Instant,
     flight: Option<RemoteEpoch>,
+    recovery: Option<Decision>,
     change: DnsChange,
     delay: Duration,
     probe: Option<Box<Probe>>,
@@ -84,6 +93,7 @@ impl Refresh {
             timeout,
             last: now,
             flight: None,
+            recovery: None,
             change: DnsChange::default(),
             delay: Duration::from_millis(
                 u64::try_from(config.family_delay_ms).map_err(|_| LookupError::InvalidEndpoint)?,
@@ -100,8 +110,68 @@ impl Refresh {
     pub(super) fn reset(&mut self, now: Instant) {
         self.resolver.cancel();
         self.flight = None;
+        self.recovery = None;
         self.change = DnsChange::default();
         self.last = now;
+    }
+
+    pub(super) fn recovery_pending(&self) -> bool {
+        self.recovery.is_some()
+    }
+
+    /// Reuse the periodic resolver slot for an explicitly selected port.
+    /// No second worker, no blocking wait, and no double-absence requirement
+    /// for a watchdog recovery decision.
+    pub(super) fn begin_recovery(
+        &mut self,
+        adapter: &FixedAdapter,
+        now: Instant,
+        decision: Decision,
+        port: u16,
+    ) -> Result<(), LookupError> {
+        if self.flight.is_some() {
+            return Err(LookupError::Busy);
+        }
+        let current = adapter.remote_peer().ok_or(LookupError::InvalidEndpoint)?;
+        let epoch = adapter.remote_epoch().ok_or(LookupError::InvalidEndpoint)?;
+        let request = Query::new(&self.remote, port, Some(current.ip()), Rotation::Next)?;
+        let deadline = now.checked_add(self.timeout).ok_or(LookupError::Deadline)?;
+        self.resolver.begin(request, deadline)?;
+        self.flight = Some(epoch);
+        self.recovery = Some(decision);
+        Ok(())
+    }
+
+    pub(super) fn poll_recovery(
+        &mut self,
+        adapter: &FixedAdapter,
+        now: Instant,
+    ) -> Option<Result<RecoveryAnswer, RefreshStatus>> {
+        let decision = self.recovery?;
+        let epoch = match self.flight.clone() {
+            Some(epoch) => epoch,
+            None => {
+                self.reset(now);
+                return Some(Err(RefreshStatus::HandoffFailed(ReplaceError::Stale)));
+            }
+        };
+        if let Err(error) = adapter.check_remote(&epoch) {
+            self.reset(now);
+            return Some(Err(RefreshStatus::HandoffFailed(error)));
+        }
+        let Some(answer) = self.resolver.poll(now) else {
+            return Some(Err(RefreshStatus::RecoveryResolving));
+        };
+        self.reset(now);
+        Some(
+            answer
+                .map(|candidates| RecoveryAnswer {
+                    epoch,
+                    decision,
+                    candidates,
+                })
+                .map_err(RefreshStatus::LookupFailed),
+        )
     }
 
     fn begin(&mut self, adapter: &FixedAdapter, now: Instant) -> Result<(), LookupError> {
