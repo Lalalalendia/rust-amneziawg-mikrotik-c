@@ -67,7 +67,9 @@ fn model(
     match edit {
         Edit::Prepend | Edit::Append if length + count > limit => Err(BufferError::LimitExceeded),
         Edit::Prepend if count > start => Err(BufferError::InsufficientSpace),
-        Edit::Append if start + length + count > INITIAL.len() => Err(BufferError::InsufficientSpace),
+        Edit::Append if start + length + count > INITIAL.len() => {
+            Err(BufferError::InsufficientSpace)
+        }
         Edit::Front | Edit::Back if count > length => Err(BufferError::InvalidTrim),
         Edit::Prepend => Ok((start - count, length + count)),
         Edit::Append => Ok((start, length + count)),
@@ -129,10 +131,7 @@ fn chained_edits_do_not_move_original_bytes() {
         let original = window.as_bytes().as_ptr();
         window.prepend(&[0x11, 0x22]).unwrap();
         window.append(&[0x33, 0x44]).unwrap();
-        assert_eq!(
-            window.as_bytes(),
-            &[0x11, 0x22, 1, 2, 3, 4, 0x33, 0x44]
-        );
+        assert_eq!(window.as_bytes(), &[0x11, 0x22, 1, 2, 3, 4, 0x33, 0x44]);
         assert_eq!(window.as_bytes()[2..].as_ptr(), original);
         window.trim_front(2).unwrap();
         window.trim_back(2).unwrap();
