@@ -7,6 +7,8 @@ use base64::{
     engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
 };
 
+use zeroize::{Zeroize, Zeroizing};
+
 use super::error::{ConfigError, ErrorKind};
 use super::general::Mode;
 use super::input::ConfigInput;
@@ -23,6 +25,12 @@ impl fmt::Debug for Key32 {
     }
 }
 
+impl Drop for Key32 {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
 impl Key32 {
     /// Borrow key material for later processing. Never log the returned bytes.
     pub const fn as_bytes(&self) -> &[u8; 32] {
@@ -32,13 +40,17 @@ impl Key32 {
 
 fn base64_key(field: &'static str, value: &str) -> Result<Key32, ConfigError> {
     let invalid = ConfigError::new(field, ErrorKind::Invalid);
-    let bytes = match value.len() {
-        43 => STANDARD_NO_PAD.decode(value),
-        44 => STANDARD.decode(value),
+    let mut scratch = Zeroizing::new([0u8; 33]);
+    let length = match value.len() {
+        43 => STANDARD_NO_PAD.decode_slice(value, &mut scratch[..]),
+        44 => STANDARD.decode_slice(value, &mut scratch[..]),
         _ => return Err(invalid),
     }
     .map_err(|_| invalid)?;
-    bytes.try_into().map(Key32).map_err(|_| invalid)
+    scratch[..length]
+        .try_into()
+        .map(Key32)
+        .map_err(|_| invalid)
 }
 
 fn hex_key(field: &'static str, value: &str) -> Result<Key32, ConfigError> {
@@ -46,12 +58,12 @@ fn hex_key(field: &'static str, value: &str) -> Result<Key32, ConfigError> {
     if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(invalid);
     }
-    let mut bytes = [0; 32];
-    for (slot, pair) in bytes.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
+    let mut key = Key32([0; 32]);
+    for (slot, pair) in key.0.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
         let pair = std::str::from_utf8(pair).map_err(|_| invalid)?;
         *slot = u8::from_str_radix(pair, 16).map_err(|_| invalid)?;
     }
-    Ok(Key32(bytes))
+    Ok(key)
 }
 
 fn header_key(input: &ConfigInput<'_>) -> Result<Option<Key32>, ConfigError> {
@@ -90,8 +102,8 @@ pub fn parse_peer_list(field: &'static str, value: &str) -> Result<Vec<Key32>, C
 }
 
 /// Raw startup key inputs. A file path is retained, never opened by this parser.
-/// Header protection secrets are redacted in Debug; memory clearing remains
-/// a separate cryptographic key-lifecycle requirement.
+/// Owned key arrays are cleared on drop; Debug is redacted. Caller-owned
+/// input text and compiler-generated copies are outside this cleanup guarantee.
 #[derive(Eq, PartialEq)]
 pub struct KeyInputs<'a> {
     pub server: Key32,
