@@ -47,10 +47,7 @@ fn base64_key(field: &'static str, value: &str) -> Result<Key32, ConfigError> {
         _ => return Err(invalid),
     }
     .map_err(|_| invalid)?;
-    scratch[..length]
-        .try_into()
-        .map(Key32)
-        .map_err(|_| invalid)
+    scratch[..length].try_into().map(Key32).map_err(|_| invalid)
 }
 
 fn hex_key(field: &'static str, value: &str) -> Result<Key32, ConfigError> {
