@@ -47,7 +47,7 @@ fn port(field: &'static str, value: &str) -> Result<u16, ConfigError> {
         .map_err(|_| ConfigError::new(field, ErrorKind::OutOfRange))
 }
 
-fn valid_hostname(host: &str) -> bool {
+pub(crate) fn valid_hostname(host: &str) -> bool {
     let name = host.strip_suffix('.').unwrap_or(host);
     !name.is_empty()
         && name.len() <= 253
