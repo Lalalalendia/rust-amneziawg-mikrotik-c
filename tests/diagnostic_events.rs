@@ -158,7 +158,10 @@ fn suppressed_events_do_not_access_failed_writer() {
 fn writer_failures_and_zero_progress_are_propagated() {
     for (kind, expected) in [
         (Some(ErrorKind::BrokenPipe), ErrorKind::BrokenPipe),
-        (Some(ErrorKind::PermissionDenied), ErrorKind::PermissionDenied),
+        (
+            Some(ErrorKind::PermissionDenied),
+            ErrorKind::PermissionDenied,
+        ),
         (None, ErrorKind::WriteZero),
     ] {
         let mut writer = FailedWriter { calls: 0, kind };
