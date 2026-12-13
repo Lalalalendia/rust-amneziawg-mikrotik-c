@@ -1,0 +1,75 @@
+name: Packet flow open loop
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/packet-flow-open-loop.yml'
+      - 'tools/packet_flow_open_loop.py'
+      - 'tools/paired_udp.py'
+      - 'examples/loopback_owner.rs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  open-loop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Lalalalendia/amneziawg-mikrotik-c
+          ref: 299ed4f8fea83c85a96f3096c50a36eda74a0e95
+          path: reference
+          persist-credentials: false
+      - name: Install pinned toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends musl-tools
+          rustup toolchain install 1.100.1 --profile minimal --target x86_64-unknown-linux-musl
+      - name: Build both implementations
+        run: |
+          mkdir results
+          git rev-parse HEAD > results/owner
+          git -C reference rev-parse HEAD > results/reference
+          grep -Fxq 299ed4f8fea83c85a96f3096c50a36eda74a0e95 results/reference
+          make -C reference build CC=musl-gcc VERSION=299ed4f8 BUILD_DIR="$PWD/results"
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo +1.100.1 build --release --locked --target x86_64-unknown-linux-musl --example loopback_owner
+          sha256sum results/awg-proxy target/x86_64-unknown-linux-musl/release/examples/loopback_owner > results/checksums
+          uname -smr > results/host
+          lscpu >> results/host
+          musl-gcc --version >> results/host
+          dpkg-query -W musl musl-dev >> results/host
+          rustc +1.100.1 -Vv >> results/host
+      - name: Measure independent offered load
+        run: |
+          set -euo pipefail
+          trap 'cat results/driver' EXIT
+          timeout 360 python3 -u tools/packet_flow_open_loop.py --reference results/awg-proxy \
+            --rust target/x86_64-unknown-linux-musl/release/examples/loopback_owner 2>results/driver | tee results/samples.csv
+          python3 - <<'PY'
+          import csv
+          rows = list(csv.DictReader(open('results/samples.csv')))
+          assert len(rows) == 48
+          keys = set()
+          for row in rows:
+              key = tuple(row[k] for k in ('sample', 'backend', 'direction', 'bytes', 'target_pps'))
+              assert key not in keys
+              keys.add(key)
+              n = {k:int(v) for k,v in row.items() if k not in ('backend','direction')}
+              assert n['planned'] == 2 * n['target_pps']
+              assert n['attempted'] + n['skipped_slots'] == n['planned']
+              assert n['accepted'] + n['sender_rejected'] == n['attempted']
+              assert n['received'] + n['loss'] == n['accepted']
+              assert 0 < n['received'] and n['tail_received'] <= n['received']
+              assert n['sender_elapsed_ns'] > 0 and n['owner_window_ns'] > 0
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: packet-flow-open-loop
+          path: |
+            results/*
+            !results/awg-proxy
+          retention-days: 30
