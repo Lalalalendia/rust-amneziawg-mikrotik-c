@@ -16,7 +16,7 @@ permissions:
 jobs:
   open-loop:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -57,33 +57,43 @@ jobs:
         run: |
           set -euo pipefail
           trap 'cat results/driver' EXIT
-          timeout 600 python3 -u tools/packet_flow_open_loop.py --reference results/awg-proxy \
-            --rust target/x86_64-unknown-linux-musl/release/examples/loopback_owner \
-            --relay target/x86_64-unknown-linux-musl/release/examples/loopback_relay --wait \
-            --batch target/x86_64-unknown-linux-musl/release/examples/loopback_batch \
-            --native-driver /tmp/native_udp_load 2>results/driver | tee results/samples.csv
+          for profile in identity fixed; do
+            extra=()
+            if [ "$profile" = fixed ]; then extra+=(--fixed-headers); fi
+            timeout 480 python3 -u tools/packet_flow_open_loop.py --reference results/awg-proxy \
+              --rust target/x86_64-unknown-linux-musl/release/examples/loopback_owner \
+              --batch target/x86_64-unknown-linux-musl/release/examples/loopback_batch \
+              --native-driver /tmp/native_udp_load --mapped-batch "${extra[@]}" 2>>results/driver | tee "results/samples-$profile.csv"
+          done
           python3 - <<'PY'
           import csv
-          rows = list(csv.DictReader(open('results/samples.csv')))
-          assert len(rows) == 96
-          keys = set()
-          for row in rows:
-              key = tuple(row[k] for k in ('sample', 'backend', 'direction', 'bytes', 'target_pps'))
-              assert key not in keys
-              keys.add(key)
-              n = {k:int(v) for k,v in row.items() if k not in ('backend','direction')}
-              assert n['planned'] == 2 * n['target_pps']
-              assert n['attempted'] + n['skipped_slots'] == n['planned']
-              assert n['accepted'] + n['sender_rejected'] == n['attempted']
-              assert n['received'] + n['loss'] == n['accepted']
-              assert 0 < n['received'] and n['tail_received'] <= n['received']
-              assert n['sender_elapsed_ns'] > 0 and n['owner_window_ns'] > 0
-              assert n['owner_udp_sockets'] >= 0
-              for field in ('owner_rx_drop_delta', 'receiver_rx_drop_delta', 'unattributed_loss'):
-                  assert n[field] >= -1
-              if n['unattributed_loss'] >= 0:
-                  assert n['owner_rx_drop_delta'] >= 0 and n['receiver_rx_drop_delta'] >= 0
-                  assert n['loss'] == n['owner_rx_drop_delta'] + n['receiver_rx_drop_delta'] + n['unattributed_loss']
+          from itertools import product
+          for profile in ('identity', 'fixed'):
+              rows = list(csv.DictReader(open(f'results/samples-{profile}.csv')))
+              backends = ['c', 'rust', 'wait', 'mapped_batch_wait']
+              if profile == 'identity':
+                  backends.append('batch_wait')
+              expected = set(product(('0','1'), backends, ('outbound','inbound'),
+                                     ('64','1400'), ('80000','350000')))
+              keys = set()
+              for row in rows:
+                  key = tuple(row[k] for k in ('sample', 'backend', 'direction', 'bytes', 'target_pps'))
+                  assert key not in keys
+                  keys.add(key)
+                  n = {k:int(v) for k,v in row.items() if k not in ('backend','direction')}
+                  assert n['planned'] == 2 * n['target_pps']
+                  assert n['attempted'] + n['skipped_slots'] == n['planned']
+                  assert n['accepted'] + n['sender_rejected'] == n['attempted']
+                  assert n['received'] + n['loss'] == n['accepted']
+                  assert 0 < n['received'] and n['tail_received'] <= n['received']
+                  assert n['sender_elapsed_ns'] > 0 and n['owner_window_ns'] > 0
+                  assert n['owner_udp_sockets'] >= 0
+                  for field in ('owner_rx_drop_delta','receiver_rx_drop_delta','unattributed_loss'):
+                      assert n[field] >= -1
+                  if n['unattributed_loss'] >= 0:
+                      assert n['owner_rx_drop_delta'] >= 0 and n['receiver_rx_drop_delta'] >= 0
+                      assert n['loss'] == n['owner_rx_drop_delta'] + n['receiver_rx_drop_delta'] + n['unattributed_loss']
+              assert keys == expected
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
