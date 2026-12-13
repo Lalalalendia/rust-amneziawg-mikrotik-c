@@ -45,8 +45,8 @@ The worker test uses a gate to verify single-flight behavior, timeout,
 cancellation and recovery. The socket tests use localhost and two separate
 loopback addresses. They cover first absence, confirmation, both traffic
 directions, a rejected substitute, a failed bind, stale activity, retry
-priority and stop. No public DNS, router or live VPN is involved. Independent
-family reachability probing and recovery against real peers are still open.
+priority and stop. No public DNS, router or live VPN is involved. The live check below
+adds independent approval of a candidate response. Real peers remain open.
 
 ## M07B — dual-stack startup before supervision
 
@@ -80,8 +80,8 @@ one window, keeps the primary on silence, and records no preference. The C
 loop can retry at a slower rate past the window and can use bare socket
 errors. This implementation deliberately requires an approved response to
 declare a winner and never duplicates ordinary data. A router, a native
-peer validating an actual handshake, re-probing after live changes and
-persistent family preference remain outside these loopback tests.
+peer validating an actual handshake, and persistent family preference
+remain outside these startup tests.
 
 ### Recovery after a silent first window
 
@@ -108,3 +108,43 @@ indices, malformed client input, port retries and absolute deadlines. These
 are real local sockets and synthetic frames. The C stress test uses transport
 traffic as the signal. Rust requires approval of a correlated handshake
 response or cookie. This is a behavioral comparison, not a timing benchmark.
+
+## M07B — choosing a replacement on a running pair
+
+Call Supervised::step_with_verified_dns throughout the comparison in normal
+mode. Supply a nonblocking selector returning RouteChoice and an independent
+approval callback. Two confirmed absences are required. The preferred and
+optional alternate must match the candidates including the current port.
+The caller owns both trust and source-bind policy. The selector may decline.
+
+The pinned C refresh loop requests reconnect. Its he_probe compares both
+new families after redial. This opt-in path retains the old connection
+until a new address answers. The listener and old remote use two sockets,
+leaving room for a single prospective socket. Only the current candidate
+can win. At the family delay boundary, examine its reply before closing it
+and trying the other address. A zero delay permits rotation on the next
+poll. An unavailable preferred bind permits the authorized alternative.
+A reply on the retired socket cannot win. Only one family change per trial.
+
+A probe waits for a new client initiation. It copies at most 1500 already
+encoded bytes into one zeroized buffer allocated with the trial. A new
+initiation supersedes the last one. No user payload or malformed frame is
+sent to an unconfirmed candidate. Probe retries are at least 250 ms apart.
+Both original packet directions keep their normal queue and polling rules.
+Pre-existing datagrams are drained one per poll before the first send.
+A candidate needs a successful send, a matching decoded response or cookie
+and caller approval. Correlation alone does not authenticate a peer.
+
+The absolute limit is the shorter of 15 seconds and the DNS interval.
+If no initiation arrives in time, no address can be confirmed. On success
+publish the exact responding socket with the first reply still queued,
+retire both old queues and invalidate old observation tickets. Silence,
+failed binds and rejected replies cannot redirect traffic. Stop, watchdog
+reconnect or switching to the older polling API cancels the comparison.
+A failed trial requires two new absences.
+
+The supervised tests run the resolver worker on controlled A and AAAA
+records and actual loopback sockets. They cover one withheld IPv4 response,
+late traffic, IPv6 acceptance, a 40-packet cutover, mismatched and queued
+answers, policy refusal, resource cleanup and rollback. Timings are injected.
+The original system lookup and immediate handoff remain available separately.

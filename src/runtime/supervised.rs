@@ -1,12 +1,13 @@
 //! Single-owner watchdog integration for a fixed profile. The caller supplies
 //! observations and approved candidates. This code never learns a peer from UDP.
 
+use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use super::component::ComponentError;
 use super::fixed::{Discarded, FixedAdapter, Poll, RemoteEpoch, ReplaceError};
 use super::lifecycle::StopReason;
-use super::refresh::{Refresh, RefreshStatus};
+use super::refresh::{Refresh, RefreshStatus, RouteChoice};
 use crate::config::general::GeneralConfig;
 use crate::dns::{Candidates, LookupError};
 use crate::failover::watchdog::{Activity, Decision, Watchdog};
@@ -58,8 +59,17 @@ impl Supervised {
         &self.adapter
     }
 
+    /// Leaving the verified loop abandons its pending route change.
     pub fn step(&mut self) -> Option<Poll> {
+        self.cancel_probe().ok()?;
         self.adapter.step()
+    }
+
+    fn cancel_probe(&mut self) -> Result<(), ComponentError> {
+        if let Some(refresh) = &mut self.refresh {
+            refresh.cancel_probe(&mut self.adapter)?;
+        }
+        Ok(())
     }
 
     /// Enable one periodic system resolver. A zero interval or IP literal
@@ -90,11 +100,33 @@ impl Supervised {
             Some(_) if self.pending.is_some() => RefreshStatus::Idle,
             Some(refresh) => refresh.tick(&mut self.adapter, now, choose),
         };
+        self.after_dns(status, now);
+        (status, self.adapter.step())
+    }
+
+    /// Keep the current traffic path until a separately authorized DNS
+    /// candidate replies to an actual initiation. Both callbacks must be
+    /// nonblocking. Correlation is not authentication. Normal mode only.
+    pub fn step_with_verified_dns(
+        &mut self,
+        now: Instant,
+        choose: impl FnOnce(Candidates) -> Option<RouteChoice>,
+        approve: impl FnMut(SocketAddr, &[u8]) -> bool,
+    ) -> (RefreshStatus, Option<Poll>) {
+        let (status, poll) = match &mut self.refresh {
+            None => (RefreshStatus::Disabled, self.adapter.step()),
+            Some(_) if self.pending.is_some() => (RefreshStatus::Idle, self.adapter.step()),
+            Some(refresh) => refresh.verified(&mut self.adapter, now, choose, approve),
+        };
+        self.after_dns(status, now);
+        (status, poll)
+    }
+
+    fn after_dns(&mut self, status: RefreshStatus, now: Instant) {
         if matches!(status, RefreshStatus::Replaced(_)) {
             self.watchdog.reset_remote();
             self.last = now;
         }
-        (status, self.step())
     }
 
     /// One complete observation per interval, captured against the remote epoch.
@@ -120,6 +152,7 @@ impl Supervised {
         if !matches!(decision, Decision::Reconnect | Decision::RetryPort { .. }) {
             return Ok(Update::Hold);
         }
+        self.cancel_probe().map_err(ReplaceError::Accounting)?;
         if let Some(refresh) = &mut self.refresh {
             refresh.reset(now);
         }
@@ -133,9 +166,13 @@ impl Supervised {
     }
 
     pub fn stop(&mut self, reason: StopReason) -> Result<(), ComponentError> {
+        self.cancel_probe()?;
         self.watchdog.stop();
         self.refresh = None;
         self.pending = None;
         self.adapter.stop(reason)
     }
 }
+
+#[cfg(test)]
+mod tests;
