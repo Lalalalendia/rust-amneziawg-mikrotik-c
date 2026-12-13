@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from primitive_allocation import LONG, SHORT, observe
+from primitive_allocation import LONG, SHORT, observe, require_positive_controls
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = [(operation, size) for operation in ("validate", "compile", "render")
@@ -35,12 +35,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    version = subprocess.check_output(["valgrind", "--version"], text=True).strip()
-    control = json.loads((args.out / "allocation-report.json").read_text(encoding="utf-8"))
-    positive = [row for row in control["results"] if row["control"]]
-    if (control["tool"] != version or len(positive) != 2 or control["failures"]
-            or not all(row["passed"] for row in positive)):
-        raise SystemExit("Require successful same-version primitive allocation controls")
+    version = require_positive_controls(args.out)
     with tempfile.TemporaryDirectory() as temporary:
         subprocess.run(["cargo", "+1.100.1", "build", "--release", "--locked",
                         "--example", "template_probe", "--target-dir", temporary],

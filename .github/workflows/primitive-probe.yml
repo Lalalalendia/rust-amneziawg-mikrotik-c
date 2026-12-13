@@ -5,6 +5,9 @@ on:
       - 'src/crypto/**'
       - 'examples/primitive_probe.rs'
       - 'examples/template_probe.rs'
+      - 'examples/buffer_probe.rs'
+      - 'tools/buffer_probe.py'
+      - 'src/buffer.rs'
       - 'tools/template_probe.py'
       - 'src/config/cps.rs'
       - 'src/config/cps_render.rs'
@@ -21,7 +24,7 @@ permissions:
 jobs:
   compare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -42,6 +45,7 @@ jobs:
           valgrind --version
       - run: python3 tools/primitive_probe.py --reference reference --out primitive-evidence --allocations
       - run: python3 tools/template_probe.py --out primitive-evidence
+      - run: python3 tools/buffer_probe.py --out primitive-evidence
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
