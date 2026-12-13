@@ -14,7 +14,7 @@ use crate::dns::{Candidates, Query, Rotation};
 use crate::protocol::native::{NativeHeader, NativeMessage, RESPONSE_BYTES};
 use crate::transport::{Endpoint, Port};
 
-const WINDOW: Duration = Duration::from_secs(15);
+pub(super) const WINDOW: Duration = Duration::from_secs(15);
 const RETRY_FLOOR: Duration = Duration::from_millis(250);
 const SLOWEST: Duration = Duration::from_secs(5);
 
@@ -317,7 +317,7 @@ impl Trial {
     }
 }
 
-fn replied(
+pub(super) fn replied(
     port: &Port,
     live: &Live,
     sender: u32,

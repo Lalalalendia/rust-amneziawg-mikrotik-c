@@ -29,7 +29,7 @@ impl Resolver {
         Self::with_lookup(Query::system_lookup)
     }
 
-    fn with_lookup(
+    pub(crate) fn with_lookup(
         mut lookup: impl FnMut(Query) -> Answer + Send + 'static,
     ) -> Result<Self, LookupError> {
         let (jobs, requests) = mpsc::sync_channel::<Job>(1);

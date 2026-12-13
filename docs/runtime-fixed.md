@@ -54,5 +54,6 @@ Tests combine synthetic intervals with live UDP delivery, failed bind,
 reply cancellation, recovery, stale and late events, and terminal shutdown.
 Periodic system DNS refresh is available through step_with_dns. A fresh
 normal profile can use [dual-stack startup](dns-m07ab.md) before transferring
-the winning pair to Supervised. Live family re-probing, service activation,
-multi-profile fallback and device acceptance remain open.
+the winning pair to Supervised. For live changes step_with_verified_dns
+keeps both old directions active during a bounded comparison. Service
+activation, multi-profile fallback and device acceptance remain open.

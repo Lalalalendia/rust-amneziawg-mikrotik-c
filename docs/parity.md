@@ -12,7 +12,7 @@ This subsystem inventory is supplemented by the exact Git file manifest (referen
 | Protocol versions and packet validation | transform.c/.h | test_transform.c and interop harness | [Bounded conversion](protocol-m04-wire.md) verified in both directions with C. Independent interop pending |
 | Normal/reverse/server operation | proxy.c/.h, docs/server-mode.md | Multi-mode interop | [Fixed peers in normal and reverse modes](runtime-fixed.md). Server loop pending |
 | Session and peer state | proxy.c/.h | test_session.c, test_stress.c | [Bounded routing model](https://github.com/Lalalalendia/rust-amneziawg-mikrotik-c/pull/44). No live multi-client routing |
-| DNS/address handling | proxy.c/.h | test_dns.c | [Bounded refresh and dual-stack startup](dns-m07ab.md). Live re-probing and device trials pending |
+| DNS/address handling | proxy.c/.h | test_dns.c | [Bounded refresh, startup and live family selection](dns-m07ab.md). Independent peer and device trials pending |
 | Persistence | proxy.c/.h | test_state.c | [Bounded restart hints](restart-state-m07c.md) tested on Linux |
 | Endpoint lifecycle/recovery | proxy.c/.h | test_rotate.c, interop harness | [Policy tests](https://github.com/Lalalalendia/rust-amneziawg-mikrotik-c/pull/45). Service integration pending |
 | MTU/buffering | transform.c/.h, proxy.c/.h | test_mtu.c | [Bounded queues](transport-m05ab.md) and caller-supplied payload ceiling. Path MTU pending |

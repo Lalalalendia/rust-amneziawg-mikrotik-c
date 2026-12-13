@@ -1,6 +1,7 @@
 //! A fixed pair of pre-authorized endpoints. No discovery, roaming or routing.
 
 pub mod family;
+pub(super) mod probe;
 
 use std::io::{self, ErrorKind};
 use std::net::SocketAddr;
@@ -64,6 +65,7 @@ struct Live {
     normal: bool,
     scratch: Zeroizing<[u8; 1501]>,
     udp_window: usize,
+    limit: usize,
 }
 
 /// Own the codec and both sockets together. Explicit stop releases both
@@ -102,6 +104,12 @@ fn mapped(
 
 impl Live {
     fn poll(&mut self) -> Poll {
+        self.poll_observed(|_, _| {})
+    }
+
+    /// The observer only sees successfully encoded, newly admitted packets.
+    /// Retries of blocked writes never invoke it a second time.
+    fn poll_observed(&mut self, admitted: impl FnOnce(&[u8], &[u8])) -> Poll {
         let mut outbound_rejection = None;
         let mut inbound_rejection = None;
         let map = |encode: bool, input: &[u8], output: &mut [u8]| {
@@ -113,7 +121,13 @@ impl Live {
         };
         let io = self.udp.step_mapped(
             &mut self.scratch[..],
-            |input, output| mapped(map(self.normal, input, output), &mut outbound_rejection),
+            |input, output| {
+                let length = mapped(map(self.normal, input, output), &mut outbound_rejection)?;
+                if self.normal {
+                    admitted(input, &output[..length]);
+                }
+                Ok(length)
+            },
             |input, output| mapped(map(!self.normal, input, output), &mut inbound_rejection),
         );
         Poll {
@@ -150,6 +164,7 @@ impl FixedAdapter {
                 normal: mode == Mode::Normal,
                 scratch: Zeroizing::new([0; 1501]),
                 udp_window: pair.udp_window,
+                limit: pair.limits.max_payload,
             }),
         })
     }

@@ -1,11 +1,15 @@
 //! Periodic system DNS checks for a single supervised endpoint.
 //! The selector is a local policy decision, independent of DNS and wire data.
 
+use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use super::fixed::{Discarded, FixedAdapter, RemoteEpoch, ReplaceError};
+use super::component::ComponentError;
+pub use super::fixed::probe::RouteChoice;
+use super::fixed::probe::{Probe, Verdict};
+use super::fixed::{Discarded, FixedAdapter, Poll, RemoteEpoch, ReplaceError};
 use crate::config::endpoint::{Host, RemoteEndpoint};
-use crate::config::general::GeneralConfig;
+use crate::config::general::{GeneralConfig, Mode};
 use crate::dns::{Candidates, LookupError, Query, Resolver, Rotation};
 use crate::failover::watchdog::DnsChange;
 use crate::transport::Endpoint;
@@ -17,6 +21,8 @@ pub enum RefreshStatus {
     Resolving,
     Current,
     FirstAbsence,
+    Probing,
+    ProbeExpired,
     Declined,
     LookupFailed(LookupError),
     HandoffFailed(ReplaceError),
@@ -31,6 +37,8 @@ pub(super) struct Refresh {
     last: Instant,
     flight: Option<RemoteEpoch>,
     change: DnsChange,
+    delay: Duration,
+    probe: Option<Box<Probe>>,
 }
 
 fn query(remote: &RemoteEndpoint, adapter: &FixedAdapter) -> Result<Query, LookupError> {
@@ -51,7 +59,7 @@ impl Refresh {
         if config.dns_refresh_seconds <= 0 || matches!(config.remote.host, Host::Ip(_)) {
             return Ok(None);
         }
-        if config.dns_server.is_some() {
+        if config.dns_server.is_some() || !(0..=5000).contains(&config.family_delay_ms) {
             return Err(LookupError::InvalidEndpoint);
         }
         if timeout.is_zero() || now.checked_add(timeout).is_none() {
@@ -68,7 +76,16 @@ impl Refresh {
             last: now,
             flight: None,
             change: DnsChange::default(),
+            delay: Duration::from_millis(
+                u64::try_from(config.family_delay_ms).map_err(|_| LookupError::InvalidEndpoint)?,
+            ),
+            probe: None,
         }))
+    }
+
+    #[cfg(test)]
+    pub(super) fn use_test_resolver(&mut self, resolver: Resolver) {
+        self.resolver = resolver;
     }
 
     pub(super) fn reset(&mut self, now: Instant) {
@@ -88,42 +105,62 @@ impl Refresh {
         Ok(())
     }
 
+    pub(super) fn cancel_probe(
+        &mut self,
+        adapter: &mut FixedAdapter,
+    ) -> Result<(), ComponentError> {
+        if let Some(probe) = self.probe.take() {
+            probe.cancel(adapter)?;
+        }
+        Ok(())
+    }
+
+    fn confirmed(
+        &mut self,
+        adapter: &FixedAdapter,
+        now: Instant,
+    ) -> Result<(RemoteEpoch, Candidates), RefreshStatus> {
+        let Some(epoch) = &self.flight else {
+            if now.saturating_duration_since(self.last) < self.interval {
+                return Err(RefreshStatus::Idle);
+            }
+            self.begin(adapter, now)
+                .map_err(RefreshStatus::LookupFailed)?;
+            return Err(RefreshStatus::Resolving);
+        };
+        if let Err(error) = adapter.check_remote(epoch) {
+            self.reset(now);
+            return Err(RefreshStatus::HandoffFailed(error));
+        }
+        let answer = self.resolver.poll(now).ok_or(RefreshStatus::Resolving)?;
+        let epoch = self
+            .flight
+            .take()
+            .ok_or(RefreshStatus::HandoffFailed(ReplaceError::Stale))?;
+        let candidates = answer.map_err(RefreshStatus::LookupFailed)?;
+        if !self.change.refresh(Some(candidates.current_present)) {
+            return Err(if candidates.current_present {
+                RefreshStatus::Current
+            } else {
+                RefreshStatus::FirstAbsence
+            });
+        }
+        Ok((epoch, candidates))
+    }
+
     pub(super) fn tick(
         &mut self,
         adapter: &mut FixedAdapter,
         now: Instant,
         choose: impl FnOnce(Candidates) -> Option<Endpoint>,
     ) -> RefreshStatus {
-        let Some(epoch) = &self.flight else {
-            if now.saturating_duration_since(self.last) < self.interval {
-                return RefreshStatus::Idle;
-            }
-            return match self.begin(adapter, now) {
-                Ok(()) => RefreshStatus::Resolving,
-                Err(error) => RefreshStatus::LookupFailed(error),
-            };
-        };
-        if let Err(error) = adapter.check_remote(epoch) {
-            self.reset(now);
-            return RefreshStatus::HandoffFailed(error);
+        if let Err(error) = self.cancel_probe(adapter) {
+            return RefreshStatus::HandoffFailed(ReplaceError::Accounting(error));
         }
-        let Some(answer) = self.resolver.poll(now) else {
-            return RefreshStatus::Resolving;
+        let (epoch, candidates) = match self.confirmed(adapter, now) {
+            Ok(approved) => approved,
+            Err(status) => return status,
         };
-        let Some(epoch) = self.flight.take() else {
-            return RefreshStatus::HandoffFailed(ReplaceError::Stale);
-        };
-        let candidates = match answer {
-            Ok(candidates) => candidates,
-            Err(error) => return RefreshStatus::LookupFailed(error),
-        };
-        if !self.change.refresh(Some(candidates.current_present)) {
-            return if candidates.current_present {
-                RefreshStatus::Current
-            } else {
-                RefreshStatus::FirstAbsence
-            };
-        }
         let Some(next) = choose(candidates) else {
             return RefreshStatus::Declined;
         };
@@ -137,5 +174,66 @@ impl Refresh {
             }
             Err(error) => RefreshStatus::HandoffFailed(error),
         }
+    }
+
+    fn start_probe(
+        &mut self,
+        adapter: &mut FixedAdapter,
+        now: Instant,
+        choose: impl FnOnce(Candidates) -> Option<RouteChoice>,
+    ) -> Result<(), RefreshStatus> {
+        if adapter.active_mode() != Some(Mode::Normal) {
+            return Err(RefreshStatus::Declined);
+        }
+        let (epoch, answer) = self.confirmed(adapter, now)?;
+        let choice = choose(answer)
+            .filter(|choice| choice.listed(answer))
+            .ok_or(RefreshStatus::Declined)?;
+        let probe = Probe::open(adapter, epoch, choice, now, self.interval, self.delay)
+            .map_err(RefreshStatus::HandoffFailed)?;
+        self.reset(now);
+        self.probe = Some(probe);
+        Ok(())
+    }
+
+    pub(super) fn verified(
+        &mut self,
+        adapter: &mut FixedAdapter,
+        now: Instant,
+        choose: impl FnOnce(Candidates) -> Option<RouteChoice>,
+        mut approve: impl FnMut(SocketAddr, &[u8]) -> bool,
+    ) -> (RefreshStatus, Option<Poll>) {
+        if self.probe.is_none() {
+            if let Err(status) = self.start_probe(adapter, now, choose) {
+                return (status, adapter.step());
+            }
+        }
+        let Some(probe) = self.probe.as_mut() else {
+            return (RefreshStatus::Idle, adapter.step());
+        };
+        let verdict = probe.check(adapter, now, &mut approve);
+        if matches!(verdict, Ok(Verdict::Pending)) {
+            return (RefreshStatus::Probing, probe.forward(adapter, now));
+        }
+        let status = self
+            .finish_probe(adapter, verdict)
+            .unwrap_or_else(RefreshStatus::HandoffFailed);
+        if matches!(status, RefreshStatus::Replaced(_)) {
+            self.reset(now);
+        }
+        (status, adapter.step())
+    }
+
+    fn finish_probe(
+        &mut self,
+        adapter: &mut FixedAdapter,
+        verdict: Result<Verdict, ReplaceError>,
+    ) -> Result<RefreshStatus, ReplaceError> {
+        let probe = self.probe.take().ok_or(ReplaceError::Stale)?;
+        if matches!(verdict, Ok(Verdict::Approved)) {
+            return probe.install(adapter).map(RefreshStatus::Replaced);
+        }
+        probe.cancel(adapter).map_err(ReplaceError::Accounting)?;
+        verdict.map(|_| RefreshStatus::ProbeExpired)
     }
 }
