@@ -80,7 +80,7 @@ def prime(client, server, front, remote, helper, body):
         raise ValueError("unexpected inbound transport")
 
 
-def measure(name, backend, binary, helper, cpus, direction, size, rate, report=None, gro_stats=None):
+def measure(name, backend, binary, helper, cpus, direction, size, rate, report=None, gro_stats=None, source_gso=False):
     with closing(peer()) as client, closing(peer()) as server:
         with closing(peer()) as reservation:
             front = reservation.getsockname()
@@ -125,7 +125,7 @@ def measure(name, backend, binary, helper, cpus, direction, size, rate, report=N
             prime(client, server, front, remote, helper, body)
             if direction == "outbound":
                 result = collect(proc, client, server, front, remote, (4, 400),
-                                 body, rate, cpus[2], helper)
+                                 body, rate, cpus[2], helper, source_gso=source_gso)
             else:
                 result = collect(proc, server, client, remote, front, (400, 4),
                                  body, rate, cpus[2], helper)
@@ -154,12 +154,12 @@ def measure(name, backend, binary, helper, cpus, direction, size, rate, report=N
                 raise
 
 
-def direct(helper, cpus, size, rate, duration):
+def direct(helper, cpus, size, rate, duration, source_gso=False):
     with closing(peer()) as sender, closing(peer()) as receiver:
         result = run_native(
             helper, sender, receiver, receiver.getsockname(), sender.getsockname(),
             (400, 400), size, rate, duration, cpus[0], cpus[2], os.getpid(),
-            lambda _: (0, 0),
+            lambda _: (0, 0), source_gso=source_gso,
         )
         sent, attempted, elapsed, tx, seen, tail, rx, *_ = result
         accepted, received = sum(sent), sum(seen)
@@ -187,7 +187,10 @@ def main():
     parser.add_argument("--rate-plan", type=Path, help="frozen calibrated GSO targets")
     parser.add_argument("--gro-sweep", action="store_true", help="compare GRO receive only")
     parser.add_argument("--gro-stats", type=Path, help="GRO receive counters CSV")
+    parser.add_argument("--source-gso", action="store_true", help="positive eight-segment source for GRO")
     args = parser.parse_args()
+    if args.source_gso and not args.gro_sweep:
+        parser.error("--source-gso requires --gro-sweep")
     offload = args.gso_sweep or args.gro_sweep
     if args.gso_sweep and args.gro_sweep:
         parser.error("GSO and GRO sweeps are separate")
@@ -210,13 +213,14 @@ def main():
     os.environ["AWG_TEST_FIXTURE_PROFILE"] = args.profile
     print(f"profile={args.profile} sender={cpus[0]} owner={cpus[1]} receiver={cpus[2]} hz={os.sysconf('SC_CLK_TCK')}",
           file=sys.stderr)
-    low = direct(args.helper, cpus, 64, 1000, 1)
+    low = direct(args.helper, cpus, 64, 1000, 1, source_gso=args.source_gso)
     assert low[4] >= 900 and low[6] == 0
     rates = {size: RATES for size in SIZES}
     if offload:
         rates = gso_calibration.preflight(
             args.calibration, args.rate_plan, SIZES,
-            lambda size, rate: direct(args.helper, cpus, size, rate, 2),
+            lambda size, rate: direct(args.helper, cpus, size, rate, 2,
+                                      source_gso=args.source_gso),
             os.sysconf("SC_CLK_TCK"),
         )
     else:
@@ -264,13 +268,14 @@ def main():
                         result = measure(args.profile, backend, binary, args.helper,
                                          cpus, direction, size, rate,
                                          (args.offload_stats, sample) if offload else None,
-                                         args.gro_stats)
+                                         args.gro_stats, args.source_gso)
                         writer.writerow([sample, backend, direction, size, rate, *result])
                         sys.stdout.flush()
     if offload:
         gso_calibration.postflight(
             args.calibration, rates,
-            lambda size, rate: direct(args.helper, cpus, size, rate, 2),
+            lambda size, rate: direct(args.helper, cpus, size, rate, 2,
+                                      source_gso=args.source_gso),
         )
 
 
