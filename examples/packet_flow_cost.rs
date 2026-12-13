@@ -77,8 +77,9 @@ fn wire_corpus(tx: &WireProfile, rx: &WireProfile, native: &[Vec<u8>]) -> Vec<Ve
 
 fn timed(tx: &WireProfile, packets: &[Vec<u8>], encode: bool, rounds: usize) -> u128 {
     let mut output = [0; 1500];
-    let start = Instant::now();
+    let mut elapsed = 0;
     for _ in 0..rounds {
+        let start = Instant::now();
         for input in packets {
             let input = black_box(input.as_slice());
             let frame = if encode {
@@ -88,8 +89,9 @@ fn timed(tx: &WireProfile, packets: &[Vec<u8>], encode: bool, rounds: usize) -> 
             };
             black_box(&output[..frame.length]);
         }
+        elapsed += start.elapsed().as_nanos();
     }
-    start.elapsed().as_nanos()
+    elapsed
 }
 
 fn sample(id: usize, size: usize) {
