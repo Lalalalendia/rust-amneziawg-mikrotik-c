@@ -1,0 +1,96 @@
+name: Packet flow gamma A-B
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/packet-flow-gamma.yml'
+      - 'examples/packet_flow_cost.rs'
+      - 'src/protocol/wire/**'
+      - 'src/crypto/stream.rs'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gamma:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 85292d2d305d911a72fd588f5b1405b3250cec29
+          path: frozen-rust
+          persist-credentials: false
+      - name: Install pinned toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --target x86_64-unknown-linux-musl
+      - name: Verify and build matched probes
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+        run: |
+          mkdir -p gamma-results
+          git rev-parse HEAD > gamma-results/candidate
+          git -C frozen-rust rev-parse HEAD > gamma-results/baseline
+          grep -Fxq 85292d2d305d911a72fd588f5b1405b3250cec29 gamma-results/baseline
+          cmp Cargo.lock frozen-rust/Cargo.lock
+          cmp examples/packet_flow_cost.rs frozen-rust/examples/packet_flow_cost.rs
+          cargo +1.100.1 test --locked --lib protocol::wire::inbound::tests
+          cargo +1.100.1 test --locked --example packet_flow_cost
+          cargo +1.100.1 build --release --locked --target x86_64-unknown-linux-musl --example packet_flow_cost
+          (cd frozen-rust && cargo +1.100.1 build --release --locked --target x86_64-unknown-linux-musl --example packet_flow_cost)
+          sha256sum target/x86_64-unknown-linux-musl/release/examples/packet_flow_cost frozen-rust/target/x86_64-unknown-linux-musl/release/examples/packet_flow_cost > gamma-results/checksums
+          lscpu > gamma-results/host
+          lscpu -e=CPU,CORE,SOCKET,NODE,ONLINE >> gamma-results/host
+          uname -a >> gamma-results/host
+          rustc +1.100.1 -Vv >> gamma-results/host
+          python3 tools/packet_flow_topology.py --snapshot > gamma-results/cpu-before.json
+      - name: Alternate same-core codec measurements
+        run: |
+          set -euo pipefail
+          CPU=$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')
+          echo "$CPU" > gamma-results/affinity
+          taskset -c "$CPU" frozen-rust/target/x86_64-unknown-linux-musl/release/examples/packet_flow_cost > gamma-results/baseline-0.csv
+          taskset -c "$CPU" target/x86_64-unknown-linux-musl/release/examples/packet_flow_cost > gamma-results/candidate-0.csv
+          taskset -c "$CPU" target/x86_64-unknown-linux-musl/release/examples/packet_flow_cost > gamma-results/candidate-1.csv
+          taskset -c "$CPU" frozen-rust/target/x86_64-unknown-linux-musl/release/examples/packet_flow_cost > gamma-results/baseline-1.csv
+          python3 tools/packet_flow_topology.py --snapshot > gamma-results/cpu-after.json
+          python3 - <<'PY'
+          import csv
+          import statistics
+          from collections import defaultdict
+          from itertools import product
+          expected = set(product(('identity','fixed_pad','fixed_hp','range_hp'),
+                                 (64,512,1200,1400), ('encode','decode'), range(5)))
+          data = {}
+          for label in ('baseline', 'candidate'):
+              groups = defaultdict(list)
+              for repeat in range(2):
+                  with open(f'gamma-results/{label}-{repeat}.csv') as stream:
+                      rows = list(csv.DictReader(stream))
+                  seen = set()
+                  for row in rows:
+                      key = (row['profile'], int(row['native_bytes']), row['operation'])
+                      sample = (*key, int(row['repetition']))
+                      assert sample not in seen
+                      seen.add(sample)
+                      assert int(row['packets']) == 16384 and int(row['elapsed_ns']) > 0
+                      assert int(row['wire_bytes']) == key[1] + (0 if key[0] == 'identity' else 16)
+                      groups[key].append(int(row['elapsed_ns']) / int(row['packets']))
+                  assert seen == expected
+              assert len(groups) == 32 and all(len(v) == 10 for v in groups.values())
+              data[label] = groups
+          print('profile,size,operation,baseline_ns,candidate_ns,change_pct,baseline_min,baseline_max,candidate_min,candidate_max')
+          for key in sorted(data['baseline']):
+              a, b = data['baseline'][key], data['candidate'][key]
+              old, new = statistics.median(a), statistics.median(b)
+              print(f'{key[0]},{key[1]},{key[2]},{old:.2f},{new:.2f},{100*(new/old-1):.2f},{min(a):.2f},{max(a):.2f},{min(b):.2f},{max(b):.2f}')
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: packet-flow-gamma
+          path: gamma-results/
+          retention-days: 30

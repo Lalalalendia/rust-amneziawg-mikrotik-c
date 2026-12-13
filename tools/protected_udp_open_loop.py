@@ -85,10 +85,13 @@ def measure(name, backend, binary, helper, cpus, direction, size, rate):
         cmd = ["taskset", "-c", str(cpus[1]), str(binary.resolve())]
         if backend == "wait":
             params["AWG_TEST_WAIT"] = "1"
-        if backend in ("mapped_batch_wait", "mapped_batch_drain"):
+        if backend in ("mapped_batch_wait", "mapped_batch_drain", "baseline_mapped_batch_wait"):
             params["AWG_TEST_BATCH_MAP"] = "1"
         if backend == "mapped_batch_drain":
             params["AWG_TEST_BATCH_DRAIN"] = "1"
+        if backend.startswith("depth_"):
+            params["AWG_TEST_BATCH_MAP"] = "1"
+            params["AWG_TEST_BATCH_DEPTH"] = backend.removeprefix("depth_")
         if backend != "c":
             cmd.extend(str(a[1]) for a in (front, client.getsockname(), server.getsockname()))
         proc = subprocess.Popen(cmd, env=params, stdin=subprocess.DEVNULL,
@@ -136,10 +139,14 @@ def main():
     parser.add_argument("--rust", type=Path, required=True)
     parser.add_argument("--batch", type=Path, required=True)
     parser.add_argument("--helper", type=Path, required=True)
+    parser.add_argument("--baseline-batch", type=Path, help="previous Rust mapped batch binary")
     parser.add_argument("--profile", choices=PROFILES, required=True)
     parser.add_argument("--calibration", type=Path, required=True)
     parser.add_argument("--drain", action="store_true", help="include bounded direction drain")
+    parser.add_argument("--depth-sweep", action="store_true", help="compare mapped batch depths")
     args = parser.parse_args()
+    if args.depth_sweep and (args.drain or args.baseline_batch):
+        parser.error("--depth-sweep is separate from --drain and --baseline-batch")
     from packet_flow_topology import choose_cpus
 
     cpus = choose_cpus()
@@ -160,15 +167,22 @@ def main():
             for rate in RATES:
                 writer.writerow(direct(args.helper, cpus, size, rate, 2))
     owners = [("c", args.reference), ("wait", args.rust), ("mapped_batch_wait", args.batch)]
+    if args.baseline_batch:
+        owners.insert(2, ("baseline_mapped_batch_wait", args.baseline_batch))
     if args.drain:
         owners.append(("mapped_batch_drain", args.batch))
+    repeats = 2
+    if args.depth_sweep:
+        owners = [("c", args.reference), ("wait", args.rust)]
+        owners.extend((f"depth_{depth}", args.batch) for depth in (1, 4, 8, 16, 32))
+        repeats = 3
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(COLUMNS)
-    for sample in range(2):
+    for sample in range(repeats):
         for size in SIZES:
             for direction in ("outbound", "inbound"):
                 for rate in RATES:
-                    for backend, binary in owners[::1 if sample == 0 else -1]:
+                    for backend, binary in owners[::1 if sample % 2 == 0 else -1]:
                         result = measure(args.profile, backend, binary, args.helper,
                                          cpus, direction, size, rate)
                         writer.writerow([sample, backend, direction, size, rate, *result])
