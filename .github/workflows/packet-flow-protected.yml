@@ -7,6 +7,7 @@ on:
       - 'tests/reference/native_udp_load.c'
       - 'tools/protected_udp_open_loop.py'
       - 'tools/native_udp_driver.py'
+      - 'tools/packet_flow_topology.py'
       - 'tools/packet_flow_open_loop.py'
       - 'tools/paired_udp.py'
       - 'examples/loopback_owner.rs'
@@ -42,6 +43,8 @@ jobs:
       - name: Build frozen reference and fixture verifier
         run: |
           mkdir results
+          python3 tools/packet_flow_topology.py
+          python3 tools/packet_flow_topology.py --snapshot > results/cpu-before.json
           git rev-parse HEAD > results/owner
           git -C reference rev-parse HEAD > results/reference
           grep -Fxq 299ed4f8fea83c85a96f3096c50a36eda74a0e95 results/reference
@@ -53,6 +56,7 @@ jobs:
           sha256sum /tmp/protected_udp_load results/awg-proxy target/x86_64-unknown-linux-musl/release/examples/loopback_owner target/x86_64-unknown-linux-musl/release/examples/loopback_batch > results/checksums
           uname -smr > results/host
           lscpu >> results/host
+          lscpu -e=CPU,CORE,SOCKET,NODE,ONLINE >> results/host
           musl-gcc --version >> results/host
           rustc +1.100.1 -Vv >> results/host
       - name: Measure protected profiles
@@ -60,18 +64,18 @@ jobs:
           set -euo pipefail
           trap 'cat results/driver' EXIT
           for profile in fixed_pad fixed_hp range_hp; do
-            timeout 480 python3 -u tools/protected_udp_open_loop.py \
+            timeout 600 python3 -u tools/protected_udp_open_loop.py \
               --reference results/awg-proxy \
               --rust target/x86_64-unknown-linux-musl/release/examples/loopback_owner \
               --batch target/x86_64-unknown-linux-musl/release/examples/loopback_batch \
-              --helper /tmp/protected_udp_load --profile "$profile" \
+              --helper /tmp/protected_udp_load --profile "$profile" --drain \
               --calibration "results/direct-$profile.csv" 2>>results/driver | tee "results/samples-$profile.csv"
           done
           python3 - <<'PY'
           import csv
           from itertools import product
           profiles = ('fixed_pad', 'fixed_hp', 'range_hp')
-          expected = set(product(('0', '1'), ('c', 'wait', 'mapped_batch_wait'),
+          expected = set(product(('0', '1'), ('c', 'wait', 'mapped_batch_wait', 'mapped_batch_drain'),
                                  ('outbound', 'inbound'), ('64', '1400'), ('80000', '350000')))
           for profile in profiles:
               with open(f'results/direct-{profile}.csv') as stream:
@@ -109,6 +113,11 @@ jobs:
               assert keys == expected
               print(f'{profile}: {len(rows)} samples and {len(direct)} direct controls validated')
           PY
+      - name: Record final guest CPU observations
+        if: always()
+        run: |
+          mkdir -p results
+          python3 tools/packet_flow_topology.py --snapshot > results/cpu-after.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
