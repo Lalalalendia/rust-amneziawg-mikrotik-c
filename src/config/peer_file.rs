@@ -34,7 +34,10 @@ impl LoadedPeerFile<'_> {
 /// Read from offset zero, rejecting nonregular files, oversized content and
 /// invalid UTF-8. At most 64 KiB + one sentinel byte is read into the buffer.
 /// The caller retains the file, with its cursor advanced by the read.
-pub fn read_peer_file<'a>(path: &'a str, file: &mut File) -> Result<LoadedPeerFile<'a>, ConfigError> {
+pub fn read_peer_file<'a>(
+    path: &'a str,
+    file: &mut File,
+) -> Result<LoadedPeerFile<'a>, ConfigError> {
     let io = ConfigError::new(FIELD, ErrorKind::Io);
     let bounds = ConfigError::new(FIELD, ErrorKind::OutOfRange);
     let invalid = ConfigError::new(FIELD, ErrorKind::Invalid);

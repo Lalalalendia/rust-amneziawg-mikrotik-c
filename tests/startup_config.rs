@@ -300,5 +300,8 @@ fn real_peer_file_snapshot_is_admitted_by_aggregate() {
     )
     .unwrap();
     assert_eq!(config.profiles().keys().direct_peers.len(), 1);
-    assert_eq!(config.profiles().keys().direct_peers[0].as_bytes(), &[3; 32]);
+    assert_eq!(
+        config.profiles().keys().direct_peers[0].as_bytes(),
+        &[3; 32]
+    );
 }
