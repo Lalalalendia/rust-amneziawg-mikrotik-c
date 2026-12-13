@@ -10,6 +10,7 @@ dependencies = [
  "blake2",
  "chacha20",
  "getrandom",
+ "libc",
  "zeroize",
 ]
 

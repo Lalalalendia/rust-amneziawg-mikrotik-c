@@ -227,6 +227,13 @@ impl FixedAdapter {
             .addresses()
     }
 
+    /// Readiness observation only. A borrow cannot outlive this owner or a
+    /// socket replacement. The caller must not perform I/O through the handles.
+    #[cfg(target_os = "linux")]
+    pub fn readiness_fds(&self) -> Option<[std::os::fd::BorrowedFd<'_>; 2]> {
+        self.live.as_ref().map(|live| live.udp.readiness_fds())
+    }
+
     /// The caller sets the polling cadence. No autonomous forwarding after stop.
     pub fn step(&mut self) -> Option<Poll> {
         self.live.as_mut().map(Live::poll)
