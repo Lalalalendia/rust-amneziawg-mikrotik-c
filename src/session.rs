@@ -5,6 +5,8 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+pub mod delivery;
+
 const CAPACITY: usize = 4096;
 const PROBES: usize = 4;
 const MAX_LEAP: u64 = 1 << 24;
