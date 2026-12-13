@@ -48,7 +48,7 @@ fn shape(length: usize, gro: Option<i32>) -> io::Result<(usize, usize)> {
     Ok((segment, count))
 }
 
-fn metadata(header: &libc::msghdr, capacity: usize) -> io::Result<Option<i32>> {
+fn metadata(header: &libc::msghdr, control: &[usize]) -> io::Result<Option<i32>> {
     if header.msg_flags & (libc::MSG_TRUNC | libc::MSG_CTRUNC) != 0 {
         return Err(ErrorKind::InvalidData.into());
     }
@@ -63,11 +63,15 @@ fn metadata(header: &libc::msghdr, capacity: usize) -> io::Result<Option<i32>> {
             libc::CMSG_SPACE(size_of::<libc::c_int>() as _) as usize,
         )
     };
-    if used < length || used > space || used > capacity || header.msg_control.is_null() {
+    if used < length
+        || used > space
+        || used > size_of_val(control)
+        || header.msg_control.cast_const() != control.as_ptr().cast()
+    {
         return Err(ErrorKind::InvalidData.into());
     }
-    // SAFETY: caller supplies the initialized, aligned ancillary buffer
-    // owned by receive(), with at least length bytes available. We accept
+    // SAFETY: the pointer was checked against the live aligned buffer,
+    // with at least length bytes available. We accept
     // exactly one expected cmsg and verify its length before reading data.
     unsafe {
         let cmsg = libc::CMSG_FIRSTHDR(header);
@@ -141,7 +145,10 @@ impl Reader {
         header.msg_control = control.as_mut_ptr().cast();
         header.msg_controllen = size_of_val(&control) as _;
         self.counts.calls += 1;
-        let result = unsafe { libc::recvmsg(socket.as_raw_fd(), &mut header, libc::MSG_DONTWAIT) };
+        // SAFETY: the descriptor refers only to the initialized writable
+        // payload and aligned ancillary buffers above.
+        let result =
+            unsafe { libc::recvmsg(socket.as_raw_fd(), &mut header, libc::MSG_DONTWAIT as _) };
         if result < 0 {
             let error = io::Error::last_os_error();
             return match error.kind() {
@@ -150,13 +157,15 @@ impl Reader {
             };
         }
         let length = result as usize;
-        let (segment, count) = shape(length, metadata(&header, size_of_val(&control))?)?;
+        let (segment, count) = shape(length, metadata(&header, &control)?)?;
         self.cursor = 0;
         self.end = length;
         self.segment = segment;
         self.admitted = Instant::now();
         self.counts.messages += 1;
-        self.counts.aggregates += u64::from(count > 1);
+        if count > 1 {
+            self.counts.aggregates += 1;
+        }
         self.counts.segments += count as u64;
         self.counts.peak = self.counts.peak.max(count);
         Ok(true)
@@ -229,7 +238,10 @@ mod tests {
             (64, Some(65)),
             (4160, Some(64)),
         ] {
-            assert_eq!(shape(length, segment).unwrap_err().kind(), ErrorKind::InvalidData);
+            assert_eq!(
+                shape(length, segment).unwrap_err().kind(),
+                ErrorKind::InvalidData
+            );
         }
     }
 
@@ -237,10 +249,13 @@ mod tests {
     fn rejects_truncated_payload_or_ancillary() {
         // SAFETY: empty C descriptor; metadata rejects flags before reading.
         let mut header: libc::msghdr = unsafe { std::mem::zeroed() };
-        assert_eq!(metadata(&header, 0).unwrap(), None);
+        assert_eq!(metadata(&header, &[]).unwrap(), None);
         for flag in [libc::MSG_TRUNC, libc::MSG_CTRUNC] {
             header.msg_flags = flag;
-            assert_eq!(metadata(&header, 0).unwrap_err().kind(), ErrorKind::InvalidData);
+            assert_eq!(
+                metadata(&header, &[]).unwrap_err().kind(),
+                ErrorKind::InvalidData
+            );
         }
     }
 
@@ -278,7 +293,7 @@ mod tests {
         }
         assert_eq!(received.len(), slots.len());
         for (index, packet) in received.iter().enumerate() {
-            assert_eq!(packet, &slots[index][..lengths[index]]);
+            assert_eq!(packet.as_slice(), &slots[index][..lengths[index]]);
         }
         assert_eq!(reader.counts.segments, 5);
         assert_eq!(reader.counts.mapped, 5);
@@ -289,6 +304,12 @@ mod tests {
             assert_eq!(reader.counts.aggregates, 1);
             assert_eq!(reader.counts.peak, 5);
         }
-        assert_eq!(reader.map::<2>(&receiver, |_, _| panic!("extra packet")).unwrap().0, 0);
+        assert_eq!(
+            reader
+                .map::<2>(&receiver, |_, _| panic!("extra packet"))
+                .unwrap()
+                .0,
+            0
+        );
     }
 }
