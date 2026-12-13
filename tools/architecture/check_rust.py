@@ -186,6 +186,13 @@ def measure(root, binary, policy):
         size = "test" if test else "production"
         limit("file-lines", key, count, limits[f"{size}_warn"], limits[f"{size}_max"])
         files[key] = {"lines": count, "kind": size, "public_api": facts["public_api"]}
+        # Production file identity must match the source inventory. The
+        # separate visitor includes inline test-only and conditional items.
+        if not test:
+            for finding in facts["source_boundaries"]:
+                kind, line = finding["kind"], finding["line"]
+                token = f"source-boundary:{key}:{line}:{kind}"
+                violations[token] = violations.get(token, 0) + 1
         if test:
             continue
         this_owner = owner(crate, module, policy)

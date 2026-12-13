@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use std::io::{self, BufRead};
 use syn::{Attribute, Expr, Item, Path, UseTree, spanned::Spanned, visit::Visit};
 
+mod source_boundary;
+
 fn identifiers(path: &Path) -> Vec<String> {
     path.segments.iter().map(|s| s.ident.to_string()).collect()
 }
@@ -237,6 +239,7 @@ fn inspect(source: &str) -> syn::Result<Value> {
     Ok(json!({
         "paths": facts.paths, "functions": facts.functions,
         "wildcards": facts.wildcards, "public_api": facts.public_api,
+        "source_boundaries": source_boundary::inspect(&file),
     }))
 }
 
