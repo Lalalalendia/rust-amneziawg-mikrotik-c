@@ -21,23 +21,23 @@ mod linux {
 
     // Continue only after a full batch was received and fully transmitted.
     // Always return to the outer scheduler within a bounded number of steps.
-    fn drain_ready_batches(
+    fn drain_ready_batches<const N: usize>(
         mut step: impl FnMut() -> io::Result<(usize, usize)>,
     ) -> io::Result<usize> {
         let mut progress = 0;
         for _ in 0..DRAIN_BATCHES {
             let (received, sent) = step()?;
             progress += received + sent;
-            if received != SLOTS || sent != received {
+            if received != N || sent != received {
                 break;
             }
         }
         Ok(progress)
     }
 
-    struct Batch {
-        slots: [[u8; STRIDE]; SLOTS],
-        lengths: [usize; SLOTS],
+    struct Batch<const N: usize> {
+        slots: [[u8; STRIDE]; N],
+        lengths: [usize; N],
         head: usize,
         end: usize,
         admitted: Instant,
@@ -54,7 +54,7 @@ mod linux {
         }
     }
 
-    fn headers(vectors: &mut [libc::iovec; SLOTS]) -> [libc::mmsghdr; SLOTS] {
+    fn headers<const N: usize>(vectors: &mut [libc::iovec; N]) -> [libc::mmsghdr; N] {
         std::array::from_fn(|i| {
             // SAFETY: msghdr/mmsghdr contain only C integers and raw pointers;
             // zero initializes optional name, control and flags.
@@ -65,11 +65,11 @@ mod linux {
         })
     }
 
-    impl Batch {
+    impl<const N: usize> Batch<N> {
         fn new() -> Self {
             Self {
-                slots: [[0; STRIDE]; SLOTS],
-                lengths: [0; SLOTS],
+                slots: [[0; STRIDE]; N],
+                lengths: [0; N],
                 head: 0,
                 end: 0,
                 admitted: Instant::now(),
@@ -97,7 +97,7 @@ mod linux {
                 libc::recvmmsg(
                     socket.as_raw_fd(),
                     messages.as_mut_ptr(),
-                    SLOTS as libc::c_uint,
+                    N as libc::c_uint,
                     libc::MSG_DONTWAIT as _,
                     std::ptr::null_mut(),
                 )
@@ -131,7 +131,7 @@ mod linux {
                 self.retire(pending);
                 return Err(ErrorKind::TimedOut.into());
             }
-            let mut vectors = std::array::from_fn(|i| {
+            let mut vectors: [libc::iovec; N] = std::array::from_fn(|i| {
                 let index = self.head + i;
                 if index < self.end {
                     libc::iovec {
@@ -171,7 +171,7 @@ mod linux {
         }
     }
 
-    impl Drop for Batch {
+    impl<const N: usize> Drop for Batch<N> {
         fn drop(&mut self) {
             for slot in &mut self.slots {
                 slot.zeroize();
@@ -181,12 +181,12 @@ mod linux {
 
     // Separate input and output slabs: preserve the existing checked codec
     // and measure batching before attempting an in-place transformation.
-    struct MappedBatch {
-        input: Batch,
-        output: Batch,
+    struct MappedBatch<const N: usize> {
+        input: Batch<N>,
+        output: Batch<N>,
     }
 
-    impl MappedBatch {
+    impl<const N: usize> MappedBatch<N> {
         fn new() -> Self {
             Self {
                 input: Batch::new(),
@@ -255,14 +255,14 @@ mod linux {
             profile: &WireProfile,
             encode: bool,
         ) -> io::Result<usize> {
-            drain_ready_batches(|| self.step_counts(from, to, profile, encode))
+            drain_ready_batches::<N>(|| self.step_counts(from, to, profile, encode))
         }
     }
 
     // The hot path holds one slot from receive through successful send.
     // The ordinary codec remains the fallback for every unsupported shape.
     struct InPlaceBatch {
-        batch: Batch,
+        batch: Batch<SLOTS>,
         scratch: Zeroizing<[u8; CAP]>,
     }
 
@@ -376,20 +376,59 @@ mod linux {
             .filter(|(key, _)| key.starts_with("AWG_"))
             .collect();
         let profile = wire_profile(&values)?;
+        let requested = std::env::var("AWG_TEST_BATCH_DEPTH");
         if inplace {
+            if !matches!(requested, Err(std::env::VarError::NotPresent)) {
+                return Err(ErrorKind::InvalidInput.into());
+            }
             return run_inplace(local, remote, &profile);
         }
-        let mut outbound = MappedBatch::new();
-        let mut inbound = MappedBatch::new();
+        let depth = match requested {
+            Ok(value) => parse_depth(&value)?,
+            Err(std::env::VarError::NotPresent) => SLOTS,
+            Err(_) => return Err(ErrorKind::InvalidInput.into()),
+        };
         let drain = std::env::var_os("AWG_TEST_BATCH_DRAIN").is_some();
+        if drain && depth != SLOTS {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        match depth {
+            1 => run_mapped_depth::<1>(local, remote, &profile, drain),
+            4 => run_mapped_depth::<4>(local, remote, &profile, drain),
+            8 => run_mapped_depth::<8>(local, remote, &profile, drain),
+            16 => run_mapped_depth::<16>(local, remote, &profile, drain),
+            32 => run_mapped_depth::<32>(local, remote, &profile, drain),
+            _ => Err(ErrorKind::InvalidInput.into()),
+        }
+    }
+
+    fn parse_depth(value: &str) -> io::Result<usize> {
+        match value {
+            "1" => Ok(1),
+            "4" => Ok(4),
+            "8" => Ok(8),
+            "16" => Ok(16),
+            "32" => Ok(32),
+            _ => Err(ErrorKind::InvalidInput.into()),
+        }
+    }
+
+    fn run_mapped_depth<const N: usize>(
+        local: &UdpSocket,
+        remote: &UdpSocket,
+        profile: &WireProfile,
+        drain: bool,
+    ) -> io::Result<()> {
+        let mut outbound = MappedBatch::<N>::new();
+        let mut inbound = MappedBatch::<N>::new();
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(20) {
             let progress = if drain {
-                outbound.step_drained(local, remote, &profile, true)?
-                    + inbound.step_drained(remote, local, &profile, false)?
+                outbound.step_drained(local, remote, profile, true)?
+                    + inbound.step_drained(remote, local, profile, false)?
             } else {
-                outbound.step(local, remote, &profile, true)?
-                    + inbound.step(remote, local, &profile, false)?
+                outbound.step(local, remote, profile, true)?
+                    + inbound.step(remote, local, profile, false)?
             };
             if progress == 0 && outbound.output.empty() && inbound.output.empty() {
                 wait_readable(local, remote)?;
@@ -452,9 +491,12 @@ mod linux {
         if std::env::var_os("AWG_TEST_BATCH_MAP").is_some() {
             return run_mapped(&local, &remote, false);
         }
+        if std::env::var_os("AWG_TEST_BATCH_DEPTH").is_some() {
+            return Err(ErrorKind::InvalidInput.into());
+        }
         let wait = std::env::var_os("AWG_TEST_BATCH_WAIT").is_some();
-        let mut outbound = Batch::new();
-        let mut inbound = Batch::new();
+        let mut outbound = Batch::<SLOTS>::new();
+        let mut inbound = Batch::<SLOTS>::new();
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(20) {
             let progress = outbound.step(&local, &remote)? + inbound.step(&remote, &local)?;
@@ -503,7 +545,7 @@ mod linux {
         #[test]
         fn drain_caps_full_batches_and_stops_on_partial_progress() {
             let mut calls = 0;
-            let progress = drain_ready_batches(|| {
+            let progress = drain_ready_batches::<SLOTS>(|| {
                 calls += 1;
                 Ok((SLOTS, SLOTS))
             })
@@ -512,7 +554,7 @@ mod linux {
             assert_eq!(progress, 2 * SLOTS * DRAIN_BATCHES);
             for (received, sent) in [(0, 0), (1, 1), (SLOTS, 3), (0, 3)] {
                 let mut calls = 0;
-                let progress = drain_ready_batches(|| {
+                let progress = drain_ready_batches::<SLOTS>(|| {
                     calls += 1;
                     Ok((received, sent))
                 })
@@ -525,7 +567,7 @@ mod linux {
         #[test]
         fn drain_propagates_io_failure() {
             let mut calls = 0;
-            let error = drain_ready_batches(|| {
+            let error = drain_ready_batches::<SLOTS>(|| {
                 calls += 1;
                 if calls == 1 {
                     Ok((SLOTS, SLOTS))
@@ -539,10 +581,65 @@ mod linux {
         }
 
         #[test]
+        fn only_declared_batch_depths_are_admitted() {
+            for depth in [1, 4, 8, 16, 32] {
+                assert_eq!(parse_depth(&depth.to_string()).unwrap(), depth);
+            }
+            for value in ["", "0", "2", "64", "08", "-1"] {
+                assert_eq!(
+                    parse_depth(value).unwrap_err().kind(),
+                    ErrorKind::InvalidInput
+                );
+            }
+        }
+
+        fn check_depth<const N: usize>() {
+            let sender = UdpSocket::bind(local(0)).unwrap();
+            let sink = UdpSocket::bind(local(0)).unwrap();
+            sink.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+            let input = socket(0, sender.local_addr().unwrap().port()).unwrap();
+            let output = socket(0, sink.local_addr().unwrap().port()).unwrap();
+            let profile = test_profile();
+            for sequence in 0..=N {
+                sender
+                    .send_to(&native_packet(sequence as u64), input.local_addr().unwrap())
+                    .unwrap();
+            }
+            let mut batch = MappedBatch::<N>::new();
+            assert_eq!(
+                batch.step_counts(&input, &output, &profile, true).unwrap(),
+                (N, N)
+            );
+            assert_eq!(
+                batch.step_counts(&input, &output, &profile, true).unwrap(),
+                (1, 1)
+            );
+            assert!(batch.input.empty() && batch.output.empty());
+            assert!(batch.input.slots.iter().flatten().all(|byte| *byte == 0));
+            assert!(batch.output.slots.iter().flatten().all(|byte| *byte == 0));
+            let mut wire = [0; 64];
+            let mut native = [0; 64];
+            for sequence in 0..=N {
+                assert_eq!(sink.recv(&mut wire).unwrap(), 64);
+                profile.decode(&wire, &mut native).unwrap();
+                assert_eq!(native, native_packet(sequence as u64));
+            }
+        }
+
+        #[test]
+        fn mapped_depths_bound_real_receive_and_preserve_order() {
+            check_depth::<1>();
+            check_depth::<4>();
+            check_depth::<8>();
+            check_depth::<16>();
+            check_depth::<32>();
+        }
+
+        #[test]
         fn mapped_batch_round_trip_and_retirement() {
             let profile = test_profile();
-            let mut forward = MappedBatch::new();
-            let mut reverse = MappedBatch::new();
+            let mut forward = MappedBatch::<SLOTS>::new();
+            let mut reverse = MappedBatch::<SLOTS>::new();
             for i in 0..SLOTS {
                 let native = native_packet(i as u64);
                 forward.input.slots[i][..64].copy_from_slice(&native);
@@ -573,7 +670,7 @@ mod linux {
         #[test]
         fn malformed_batch_is_not_published() {
             let profile = test_profile();
-            let mut batch = MappedBatch::new();
+            let mut batch = MappedBatch::<SLOTS>::new();
             batch.input.slots[0][..64].copy_from_slice(&native_packet(0));
             batch.input.lengths[0] = 64;
             batch.input.lengths[1] = 1;
@@ -695,7 +792,7 @@ mod linux {
 
         #[test]
         fn retirement_keeps_unsent_suffix() {
-            let mut batch = Batch::new();
+            let mut batch = Batch::<SLOTS>::new();
             batch.end = 3;
             batch.lengths[..3].fill(2);
             batch.slots[0][..2].copy_from_slice(b"aa");
@@ -720,7 +817,7 @@ mod linux {
             for bytes in [b"abc", b"def", b"ghi"] {
                 sender.send_to(bytes, input.local_addr().unwrap()).unwrap();
             }
-            let mut batch = Batch::new();
+            let mut batch = Batch::<SLOTS>::new();
             assert_eq!(batch.receive(&input).unwrap(), 3);
             assert_eq!(batch.transmit(&output).unwrap(), 3);
             assert!(batch.empty());

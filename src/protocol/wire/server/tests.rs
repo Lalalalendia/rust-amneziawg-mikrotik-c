@@ -85,3 +85,49 @@ fn client_frames_restore_common_server_mac_for_both_profiles() {
         }
     }
 }
+
+#[test]
+fn shared_server_codec_round_trips_ranged_padded_transport() {
+    let mut config = values();
+    config.insert("AWG_CLIENT_PUBS".into(), peer_list());
+    config.insert("AWG_H4".into(), "400-431".into());
+    config.insert("AWG_S4".into(), "16".into());
+    let server = ServerCodecs::new(&profiles(&config, Mode::Server)).unwrap();
+    for peer in 0..2_u8 {
+        let mut client_config = config.clone();
+        client_config.remove("AWG_CLIENT_PUBS");
+        client_config.insert("AWG_CLIENT_PUB".into(), STANDARD.encode([peer + 2; 32]));
+        let client_profiles = profiles(&client_config, Mode::Normal);
+        let client = WireProfile::new(&client_profiles, Mode::Normal, 0).unwrap();
+        for size in [32, 64, 148, 512, 1400] {
+            let mut native = vec![0x5a; size];
+            native[..4].copy_from_slice(&4_u32.to_le_bytes());
+            let mut wire = [0x7d; 1500];
+            let encoded = server.encode(peer, 0, &native, &mut wire, 1500).unwrap();
+            assert_eq!(encoded.length, size + 16);
+            let word = u32::from_le_bytes(wire[16..20].try_into().unwrap());
+            assert!((400..=431).contains(&word));
+            assert!(wire[encoded.length..].iter().all(|byte| *byte == 0x7d));
+            let mut restored = [0x7d; 1500];
+            let decoded = client
+                .decode(&wire[..encoded.length], &mut restored)
+                .unwrap();
+            assert_eq!(decoded.length, size);
+            assert_eq!(&restored[..size], native.as_slice());
+
+            let encoded = client.encode(&native, &mut wire, 1500).unwrap();
+            let decoded = server
+                .decode(0, &wire[..encoded.length], &mut restored)
+                .unwrap();
+            assert_eq!(&restored[..decoded.length], native.as_slice());
+        }
+    }
+    let mut native = [0x5a; 64];
+    native[..4].copy_from_slice(&4_u32.to_le_bytes());
+    let mut untouched = [0x7d; 1500];
+    assert_eq!(
+        server.encode(2, 0, &native, &mut untouched, 1500),
+        Err(FrameError::Profile)
+    );
+    assert_eq!(untouched, [0x7d; 1500]);
+}
