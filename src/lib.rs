@@ -6,6 +6,7 @@ pub mod buffer;
 pub mod config;
 pub mod crypto;
 pub mod dns;
+pub mod failover;
 pub mod metrics;
 pub mod protocol;
 pub mod runtime;
