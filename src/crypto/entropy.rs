@@ -32,6 +32,17 @@ pub fn fill_system_random(output: &mut [u8]) -> Result<(), EntropyUnavailable> {
     fill_with(output, getrandom::getrandom)
 }
 
+/// Two independent system draws for a caller-owned bounded selection policy.
+/// Failure yields no random value; composition code must not substitute a seed.
+pub fn system_u64_pair() -> Option<[u64; 2]> {
+    let mut bytes = [0; 16];
+    fill_system_random(&mut bytes).ok()?;
+    Some([
+        u64::from_le_bytes(bytes[..8].try_into().ok()?),
+        u64::from_le_bytes(bytes[8..].try_into().ok()?),
+    ])
+}
+
 /// Owned seed with redacted diagnostics and an automatically cleared array.
 pub struct SystemSeed(Zeroizing<[u8; 32]>);
 
