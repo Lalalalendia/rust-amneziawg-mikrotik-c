@@ -75,11 +75,7 @@ impl WireProfile {
         ))
     }
 
-    fn identify(
-        &self,
-        wire: &[u8],
-        stream: Option<&mut [u8; 16]>,
-    ) -> Result<Match, FrameError> {
+    fn identify(&self, wire: &[u8], stream: Option<&mut [u8; 16]>) -> Result<Match, FrameError> {
         let h4 = self.headers[3];
         if self.padding[3] == 0
             && h4.low == 4
