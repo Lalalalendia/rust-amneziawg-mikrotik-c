@@ -5,6 +5,7 @@ pub enum ErrorKind {
     Missing,
     Invalid,
     OutOfRange,
+    Io,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -25,6 +26,7 @@ impl fmt::Display for ConfigError {
             ErrorKind::Missing => "required value is missing",
             ErrorKind::Invalid => "invalid value",
             ErrorKind::OutOfRange => "value outside supported range",
+            ErrorKind::Io => "configuration input could not be read",
         };
         write!(f, "{}: {}", self.field, reason)
     }

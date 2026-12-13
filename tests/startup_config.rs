@@ -226,3 +226,82 @@ fn aggregate_debug_redacts_configuration_values() {
     assert!(!debug.contains(&key(1)));
     assert!(config.compatibility().not_emulated[0]);
 }
+
+#[test]
+fn diagnostics_are_static_and_report_unresolved_options() {
+    use awg_proxy_rust::config::diagnostics::{Diagnostic, collect};
+
+    let mut values = values();
+    put(&mut values, "AWG_REKEY_AFTER", "secret-marker");
+    put(&mut values, "AWG_REJECT_AFTER", "invalid-marker");
+    put(&mut values, "AWG_RT", "10");
+    put(&mut values, "AWG_SPIN", "auto");
+    let config = StartupConfig::parse(&ConfigInput::new(&values), admission(None)).unwrap();
+    let warnings = collect(&config);
+    assert_eq!(
+        warnings,
+        [
+            Diagnostic::NotEmulated("AWG_REKEY_AFTER"),
+            Diagnostic::RejectAfterNotEnforced,
+            Diagnostic::RejectAfterInvalid,
+            Diagnostic::RtSpinConflict,
+            Diagnostic::AdaptiveSpinUnresolved,
+        ]
+    );
+    for warning in warnings {
+        let output = format!("{warning} {warning:?}");
+        assert!(!output.contains("secret-marker"));
+        assert!(!output.contains("invalid-marker"));
+    }
+}
+
+#[test]
+fn reject_after_warning_is_distinct_from_invalid_input() {
+    use awg_proxy_rust::config::diagnostics::{Diagnostic, collect};
+
+    let mut values = values();
+    put(&mut values, "AWG_REJECT_AFTER", "149-180");
+    let config = StartupConfig::parse(&ConfigInput::new(&values), admission(None)).unwrap();
+    assert_eq!(
+        collect(&config),
+        [
+            Diagnostic::RejectAfterNotEnforced,
+            Diagnostic::RejectAfterBelowReferenceWarning,
+        ]
+    );
+}
+
+#[test]
+fn real_peer_file_snapshot_is_admitted_by_aggregate() {
+    use std::fs::{OpenOptions, remove_file};
+    use std::io::Write;
+
+    use awg_proxy_rust::config::peer_file::read_peer_file;
+
+    let path = std::env::temp_dir().join(format!("awg-startup-peer-{}", std::process::id()));
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap();
+    let mut values = values();
+    values.remove("AWG_CLIENT_PUB");
+    put(&mut values, "AWG_MODE", "server");
+    put(&mut values, "AWG_CLIENT_PUBS_FILE", "peer-label");
+    file.write_all(key(3).as_bytes()).unwrap();
+    let loaded = read_peer_file("peer-label", &mut file);
+    drop(file);
+    remove_file(path).unwrap();
+    let loaded = loaded.unwrap();
+    let config = StartupConfig::parse(
+        &ConfigInput::new(&values),
+        admission(Some(loaded.contents())),
+    )
+    .unwrap();
+    assert_eq!(config.profiles().keys().direct_peers.len(), 1);
+    assert_eq!(
+        config.profiles().keys().direct_peers[0].as_bytes(),
+        &[3; 32]
+    );
+}
