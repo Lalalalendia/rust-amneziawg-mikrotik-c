@@ -1,5 +1,6 @@
 //! Experimental Linux UDP segmentation on a connected localhost socket.
 use std::io::{self, ErrorKind};
+use std::mem::{size_of, size_of_val};
 use std::net::UdpSocket;
 use std::os::fd::AsRawFd;
 
@@ -153,9 +154,14 @@ mod tests {
 
     #[test]
     fn run_preserves_packet_boundaries() {
-        assert_eq!(plan(&[1400, 1400, 700, 1400]), Some(Run {
-            count: 3, segment: 1400, bytes: 3500,
-        }));
+        assert_eq!(
+            plan(&[1400, 1400, 700, 1400]),
+            Some(Run {
+                count: 3,
+                segment: 1400,
+                bytes: 3500,
+            })
+        );
         assert_eq!(plan(&[1400, 700, 1400]).unwrap().count, 2);
         for values in [&[][..], &[0, 100], &[1400, 1500], &[1400, 0], &[32]] {
             assert_eq!(plan(values), None);
@@ -171,14 +177,35 @@ mod tests {
         let run = plan(&[64, 64, 32]).unwrap();
         let mut enabled = true;
         assert_eq!(classify(Ok(160), run, &mut enabled).unwrap(), Some(3));
-        assert_eq!(classify(Ok(64), run, &mut enabled).unwrap_err().kind(), ErrorKind::WriteZero);
+        assert_eq!(
+            classify(Ok(64), run, &mut enabled).unwrap_err().kind(),
+            ErrorKind::WriteZero
+        );
         for kind in [ErrorKind::WouldBlock, ErrorKind::Interrupted] {
-            assert_eq!(classify(Err(kind.into()), run, &mut enabled).unwrap(), Some(0));
+            assert_eq!(
+                classify(Err(kind.into()), run, &mut enabled).unwrap(),
+                Some(0)
+            );
             assert!(enabled);
         }
-        assert!(classify(Err(io::Error::from_raw_os_error(libc::ECONNREFUSED)), run, &mut enabled).is_err());
+        assert!(
+            classify(
+                Err(io::Error::from_raw_os_error(libc::ECONNREFUSED)),
+                run,
+                &mut enabled
+            )
+            .is_err()
+        );
         assert!(enabled);
-        assert_eq!(classify(Err(io::Error::from_raw_os_error(libc::ENOPROTOOPT)), run, &mut enabled).unwrap(), None);
+        assert_eq!(
+            classify(
+                Err(io::Error::from_raw_os_error(libc::ENOPROTOOPT)),
+                run,
+                &mut enabled
+            )
+            .unwrap(),
+            None
+        );
         assert!(!enabled);
     }
 
@@ -210,6 +237,9 @@ mod tests {
             assert_eq!(&actual[..n], &slot[..length]);
         }
         receiver.set_nonblocking(true).unwrap();
-        assert_eq!(receiver.recv(&mut actual).unwrap_err().kind(), ErrorKind::WouldBlock);
+        assert_eq!(
+            receiver.recv(&mut actual).unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
     }
 }
