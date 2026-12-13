@@ -25,12 +25,10 @@ fn peer() -> (UdpSocket, Endpoint) {
     (socket, Endpoint { bind, peer })
 }
 
-fn open(
-    listener: Endpoint,
-    remote: Endpoint,
-    mode: Mode,
-    junk: u8,
-) -> Result<FixedAdapter, StartError> {
+#[path = "fixed_adapter/family.rs"]
+mod family;
+
+fn settings(junk: u8) -> BTreeMap<String, String> {
     let mut values = BTreeMap::new();
     for (name, value) in [
         ("SERVER_PUB", STANDARD.encode([17; 32])),
@@ -47,8 +45,12 @@ fn open(
         values.insert(format!("AWG_S{i}"), "16".into());
         values.insert(format!("AWG_H{i}"), format!("{i}00-{i}31"));
     }
-    let profiles = ProfileSet::parse(
-        &ConfigInput::new(&values),
+    values
+}
+
+fn profiles(values: &BTreeMap<String, String>, mode: Mode) -> ProfileSet<'_> {
+    ProfileSet::parse(
+        &ConfigInput::new(values),
         mode,
         ProfileAdmission {
             junk: JunkBudget {
@@ -59,19 +61,31 @@ fn open(
             peer_file: None,
         },
     )
-    .unwrap();
-    FixedAdapter::bind(
-        FixedPair {
-            listener,
-            remote,
-            limits: Limits {
-                slots: 2,
-                max_payload: 1500,
-                max_age: Duration::from_secs(1),
-            },
-            udp_window: 500,
+    .unwrap()
+}
+
+fn pair(listener: Endpoint, remote: Endpoint) -> FixedPair {
+    FixedPair {
+        listener,
+        remote,
+        limits: Limits {
+            slots: 2,
+            max_payload: 1500,
+            max_age: Duration::from_secs(1),
         },
-        &profiles,
+        udp_window: 500,
+    }
+}
+
+fn open(
+    listener: Endpoint,
+    remote: Endpoint,
+    mode: Mode,
+    junk: u8,
+) -> Result<FixedAdapter, StartError> {
+    FixedAdapter::bind(
+        pair(listener, remote),
+        &profiles(&settings(junk), mode),
         mode,
     )
 }

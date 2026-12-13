@@ -47,3 +47,38 @@ loopback addresses. They cover first absence, confirmation, both traffic
 directions, a rejected substitute, a failed bind, stale activity, retry
 priority and stop. No public DNS, router or live VPN is involved. Independent
 family reachability probing and recovery against real peers are still open.
+
+## M07B — dual-stack startup before supervision
+
+FamilyDial owns the listener, primary and at most one alternate. Use a fresh
+normal profile, a pair of independently authorized endpoints from the same
+Candidates and the configured destination port. The caller chooses the order
+and both bind addresses. A failed alternate bind leaves the primary available.
+A local address conflict or unreachable primary can fall back to the other
+family. Neither case establishes that the remote answered.
+
+Call poll with monotonic time and a nonblocking approval callback. The first
+native initiation is encoded once and sent through the preferred socket.
+After AWG_HE_DELAY the alternate gets the same bytes. With zero delay the
+first copy is immediate and retries are at least 250 ms apart. Later polls
+send at most one copy each. An unrelated first datagram remains queued for
+normal processing. During startup further local traffic waits in the kernel.
+The trial uses one zeroized 1500-byte replay buffer and temporary 1501-byte
+wire and 92-byte native buffers when examining a reply. No background loop.
+
+Only a decoded response or cookie with the expected receiver index, approved
+by the caller, can win. The index is correlation, not authentication. An
+unapproved reply is consumed. The winning reply remains on the original
+socket for the next ordinary poll. A tie favors the primary. After a
+terminal status, take the pair with into_adapter and pass it to Supervised.
+Calling into_adapter early cancels the comparison. The third reservation
+is retired on every exit. Dropping the owner closes all sockets.
+
+The pinned C he_probe and he_finish routines supply the delay, retry,
+15-second window and socket-retention model. Rust ends the comparison after
+one window, keeps the primary on silence, and records no preference. The C
+loop can retry at a slower rate past the window and can use bare socket
+errors. This implementation deliberately requires an approved response to
+declare a winner and never duplicates ordinary data. A router, a native
+peer validating an actual handshake, re-probing after live changes and
+persistent family preference remain outside these loopback tests.
