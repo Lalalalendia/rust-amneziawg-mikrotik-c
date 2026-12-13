@@ -6,6 +6,7 @@ on:
       - 'tools/packet_flow_open_loop.py'
       - 'tools/paired_udp.py'
       - 'examples/loopback_owner.rs'
+      - 'examples/loopback_relay.rs'
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,8 +36,8 @@ jobs:
           git -C reference rev-parse HEAD > results/reference
           grep -Fxq 299ed4f8fea83c85a96f3096c50a36eda74a0e95 results/reference
           make -C reference build CC=musl-gcc VERSION=299ed4f8 BUILD_DIR="$PWD/results"
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo +1.100.1 build --release --locked --target x86_64-unknown-linux-musl --example loopback_owner
-          sha256sum results/awg-proxy target/x86_64-unknown-linux-musl/release/examples/loopback_owner > results/checksums
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo +1.100.1 build --release --locked --target x86_64-unknown-linux-musl --example loopback_owner --example loopback_relay
+          sha256sum results/awg-proxy target/x86_64-unknown-linux-musl/release/examples/loopback_owner target/x86_64-unknown-linux-musl/release/examples/loopback_relay > results/checksums
           uname -smr > results/host
           lscpu >> results/host
           musl-gcc --version >> results/host
@@ -46,12 +47,13 @@ jobs:
         run: |
           set -euo pipefail
           trap 'cat results/driver' EXIT
-          timeout 360 python3 -u tools/packet_flow_open_loop.py --reference results/awg-proxy \
-            --rust target/x86_64-unknown-linux-musl/release/examples/loopback_owner 2>results/driver | tee results/samples.csv
+          timeout 480 python3 -u tools/packet_flow_open_loop.py --reference results/awg-proxy \
+            --rust target/x86_64-unknown-linux-musl/release/examples/loopback_owner \
+            --relay target/x86_64-unknown-linux-musl/release/examples/loopback_relay 2>results/driver | tee results/samples.csv
           python3 - <<'PY'
           import csv
           rows = list(csv.DictReader(open('results/samples.csv')))
-          assert len(rows) == 48
+          assert len(rows) == 72
           keys = set()
           for row in rows:
               key = tuple(row[k] for k in ('sample', 'backend', 'direction', 'bytes', 'target_pps'))
@@ -64,6 +66,12 @@ jobs:
               assert n['received'] + n['loss'] == n['accepted']
               assert 0 < n['received'] and n['tail_received'] <= n['received']
               assert n['sender_elapsed_ns'] > 0 and n['owner_window_ns'] > 0
+              assert n['owner_udp_sockets'] >= 0
+              for field in ('owner_rx_drop_delta', 'receiver_rx_drop_delta', 'unattributed_loss'):
+                  assert n[field] >= -1
+              if n['unattributed_loss'] >= 0:
+                  assert n['owner_rx_drop_delta'] >= 0 and n['receiver_rx_drop_delta'] >= 0
+                  assert n['loss'] == n['owner_rx_drop_delta'] + n['receiver_rx_drop_delta'] + n['unattributed_loss']
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
