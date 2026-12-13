@@ -62,7 +62,7 @@ native initiation is encoded once and sent through the preferred socket.
 After AWG_HE_DELAY the alternate gets the same bytes. With zero delay the
 first copy is immediate and retries are at least 250 ms apart. Later polls
 send at most one copy each. An unrelated first datagram remains queued for
-normal processing. During startup further local traffic waits in the kernel.
+normal processing. With bind, further local traffic waits in the kernel during startup.
 The trial uses one zeroized 1500-byte replay buffer and temporary 1501-byte
 wire and 92-byte native buffers when examining a reply. No background loop.
 
@@ -75,10 +75,36 @@ Calling into_adapter early cancels the comparison. The third reservation
 is retired on every exit. Dropping the owner closes all sockets.
 
 The pinned C he_probe and he_finish routines supply the delay, retry,
-15-second window and socket-retention model. Rust ends the comparison after
+15-second window and socket-retention model. The basic bind method ends the comparison after
 one window, keeps the primary on silence, and records no preference. The C
 loop can retry at a slower rate past the window and can use bare socket
 errors. This implementation deliberately requires an approved response to
 declare a winner and never duplicates ordinary data. A router, a native
 peer validating an actual handshake, re-probing after live changes and
 persistent family preference remain outside these loopback tests.
+
+### Recovery after a silent first window
+
+Use FamilyDial::bind_recovering for the late-answer case from the pinned
+test_he_late_answer_wins. The clock starts on bind. Idle startup still ends
+after 15 seconds at most. A single port and an admitted initiation allow the
+comparison to last up to the reconnect budget. Following the C watchdog,
+AWG_TIMEOUT is rounded down to five-second ticks with a one-tick minimum.
+A nonpositive value means 180 seconds. A port set leaves the next retry
+to the owner after three ticks. Neither traffic nor retries move the deadline.
+
+While both paths are silent, double the repeat interval every 15 seconds
+up to five seconds. Never send a burst for missed polls. Continue forwarding
+one local datagram per poll to the primary. A new initiation replaces the
+buffered bytes and sender index and starts its own initial delay. Any other
+payload stays on the primary. The caller must keep polling. A failed
+primary send ends the comparison and leaves the unsent local input queued.
+The extra temporary encoding buffer is 1500 bytes and is zeroized on exit.
+
+The loopback suite advances a synthetic clock to 18 seconds, confirms an
+IPv6 reply and requires all 40 later datagrams on IPv6 with none on IPv4.
+It also covers late primary recovery, backoff saturation, stale receiver
+indices, malformed client input, port retries and absolute deadlines. These
+are real local sockets and synthetic frames. The C stress test uses transport
+traffic as the signal. Rust requires approval of a correlated handshake
+response or cookie. This is a behavioral comparison, not a timing benchmark.

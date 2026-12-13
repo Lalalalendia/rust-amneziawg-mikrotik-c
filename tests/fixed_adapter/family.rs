@@ -44,6 +44,17 @@ fn dial(
     delay: i32,
     now: Instant,
 ) -> Result<FamilyDial, StartError> {
+    configured(local, primary, alternate, delay, now, None)
+}
+
+fn configured(
+    local: Endpoint,
+    primary: Endpoint,
+    alternate: Endpoint,
+    delay: i32,
+    now: Instant,
+    recovery: Option<(i32, bool)>,
+) -> Result<FamilyDial, StartError> {
     let mut values = settings(0);
     values.insert("AWG_LISTEN".into(), ":51820".into());
     values.insert(
@@ -51,6 +62,19 @@ fn dial(
         format!("localhost:{}", primary.peer.port()),
     );
     values.insert("AWG_HE_DELAY".into(), delay.to_string());
+    let bind = if let Some((timeout, multi)) = recovery {
+        values.insert("AWG_TIMEOUT".into(), timeout.to_string());
+        if multi {
+            let other = if primary.peer.port() == 1 { 2 } else { 1 };
+            values.insert(
+                "AWG_REMOTE".into(),
+                format!("localhost:{},{}", primary.peer.port(), other),
+            );
+        }
+        FamilyDial::bind_recovering
+    } else {
+        FamilyDial::bind
+    };
     let config = GeneralConfig::parse(&ConfigInput::new(&values)).unwrap();
     let (a, b) = if primary.peer.is_ipv4() {
         (primary, alternate)
@@ -62,7 +86,7 @@ fn dial(
         v6: Some(b.peer),
         current_present: false,
     };
-    FamilyDial::bind(
+    bind(
         pair(local, primary),
         &profiles(&values, Mode::Normal),
         &config,
@@ -316,4 +340,164 @@ fn v4_cookie_can_win_after_a_lost_copy_but_a_tie_prefers_the_first_socket() {
         send(&mut adapter, false);
         assert_eq!(read(&client, listener), cookie);
     }
+}
+
+#[test]
+fn late_reply_at_eighteen_seconds_preserves_primary_traffic_then_moves_all_forty_packets() {
+    let (client, local) = peer();
+    let (v4, a, v6, b) = endpoints();
+    let start = Instant::now();
+    let mut trial = configured(local, a, b, 200, start, Some((60, false))).unwrap();
+    let (listener, primary) = trial.addresses().unwrap();
+    client.send_to(&packet(1, 148, 17), listener).unwrap();
+    trial.poll(start, unexpected).unwrap();
+    let original = read(&v4, primary);
+    let at = |ms| start + Duration::from_millis(ms);
+    trial.poll(at(200), unexpected).unwrap();
+    let (copy, alternate) = receive(&v6);
+    assert_eq!(copy, original);
+    trial.poll(at(14999), unexpected).unwrap();
+    assert_eq!(read(&v6, alternate), original);
+    let data = packet(4, 200, 17);
+    for millis in [15000, 15199, 15398] {
+        client.send_to(&data, listener).unwrap();
+        assert_eq!(trial.poll(at(millis), unexpected).unwrap(), Status::Waiting);
+        assert_eq!(read(&v4, primary).len(), 216);
+        empty(&v6);
+    }
+    trial.poll(at(15399), unexpected).unwrap();
+    assert_eq!(read(&v6, alternate), original);
+    trial.poll(at(18000), unexpected).unwrap();
+    assert_eq!(read(&v6, alternate), original);
+    empty(&v6);
+    let reply = packet(2, 92, 34);
+    v6.send_to(&response(&reply), alternate).unwrap();
+    assert_eq!(
+        trial
+            .poll(at(18001), |addr, bytes| addr == b.peer && bytes == reply)
+            .unwrap(),
+        Status::Alternate
+    );
+    let mut adapter = trial.into_adapter().unwrap();
+    send(&mut adapter, false);
+    assert_eq!(read(&client, listener), reply);
+    for _ in 0..40 {
+        client.send_to(&data, listener).unwrap();
+        send(&mut adapter, true);
+        assert_eq!(read(&v6, alternate).len(), 216);
+    }
+    empty(&v4);
+    assert_eq!(adapter.sockets().usage().current(), 2);
+}
+
+#[test]
+fn latest_initiation_replaces_the_copy_and_invalidates_the_old_response() {
+    let (client, local) = peer();
+    let (v4, a, v6, b) = endpoints();
+    let start = Instant::now();
+    let mut trial = configured(local, a, b, 100, start, Some((60, false))).unwrap();
+    let (listener, primary) = trial.addresses().unwrap();
+    let mut init = packet(1, 148, 17);
+    let at = |ms| start + Duration::from_millis(ms);
+    client.send_to(&init, listener).unwrap();
+    trial.poll(start, unexpected).unwrap();
+    let old = read(&v4, primary);
+    trial.poll(at(100), unexpected).unwrap();
+    let (copy, alternate) = receive(&v6);
+    assert_eq!(copy, old);
+    init[4] ^= 1;
+    client.send_to(&init, listener).unwrap();
+    trial.poll(at(15000), unexpected).unwrap();
+    let new_frame = read(&v4, primary);
+    assert_ne!(new_frame, old);
+    client.send_to(&[1, 2], listener).unwrap();
+    trial.poll(at(15099), unexpected).unwrap();
+    empty(&v4);
+    empty(&v6);
+    trial.poll(at(15100), unexpected).unwrap();
+    assert_eq!(read(&v6, alternate), new_frame);
+    let mut cookie = packet(3, 64, 34);
+    v6.send_to(&response(&cookie), alternate).unwrap();
+    assert_eq!(trial.poll(at(15101), unexpected).unwrap(), Status::Waiting);
+    cookie[4] ^= 1;
+    v6.send_to(&response(&cookie), alternate).unwrap();
+    assert_eq!(
+        trial.poll(at(15102), |_, bytes| bytes == cookie).unwrap(),
+        Status::Alternate
+    );
+    let mut adapter = trial.into_adapter().unwrap();
+    send(&mut adapter, false);
+    assert_eq!(read(&client, listener), cookie);
+}
+
+#[test]
+fn idle_recovery_port_retry_and_watchdog_each_bound_the_comparison() {
+    let (client, local) = peer();
+    let (v4, a, v6, b) = endpoints();
+    let start = Instant::now();
+    for (timeout, multi, active, seconds) in [
+        (0, false, true, 180),
+        (-1, false, true, 180),
+        (60, false, false, 15),
+        (60, true, true, 15),
+        (1, false, true, 5),
+        (29, false, true, 25),
+    ] {
+        let mut trial = configured(local, a, b, 0, start, Some((timeout, multi))).unwrap();
+        let (listener, primary) = trial.addresses().unwrap();
+        if active {
+            client.send_to(&packet(1, 148, 17), listener).unwrap();
+            trial.poll(start, unexpected).unwrap();
+            let original = read(&v4, primary);
+            assert_eq!(receive(&v6).0, original);
+        }
+        let end = start + Duration::from_secs(seconds);
+        assert_eq!(
+            trial
+                .poll(end - Duration::from_millis(1), unexpected)
+                .unwrap(),
+            Status::Waiting
+        );
+        if active {
+            receive(&v6);
+        }
+        assert_eq!(trial.poll(end, unexpected).unwrap(), Status::TimedOut);
+        empty(&v6);
+        let adapter = trial.into_adapter().unwrap();
+        assert_eq!(adapter.addresses().unwrap(), (listener, primary));
+        assert_eq!(adapter.sockets().usage().current(), 2);
+    }
+}
+
+#[test]
+fn long_silence_caps_retry_spacing_at_five_seconds_without_catch_up() {
+    let (client, local) = peer();
+    let (v4, a, v6, b) = endpoints();
+    let start = Instant::now();
+    let mut trial = configured(local, a, b, 0, start, Some((180, false))).unwrap();
+    let (listener, primary) = trial.addresses().unwrap();
+    client.send_to(&packet(1, 148, 17), listener).unwrap();
+    trial.poll(start, unexpected).unwrap();
+    let original = read(&v4, primary);
+    let (_, alternate) = receive(&v6);
+    for millis in [75000, 80000, 150000] {
+        let now = start + Duration::from_millis(millis);
+        trial.poll(now, unexpected).unwrap();
+        assert_eq!(read(&v6, alternate), original);
+        empty(&v6);
+        trial
+            .poll(now + Duration::from_millis(4999), unexpected)
+            .unwrap();
+        empty(&v6);
+    }
+    let cookie = packet(3, 64, 34);
+    v4.send_to(&response(&cookie), primary).unwrap();
+    let verdict = trial
+        .poll(start + Duration::from_secs(155), |_, bytes| bytes == cookie)
+        .unwrap();
+    assert_eq!(verdict, Status::Primary);
+    empty(&v6);
+    let mut adapter = trial.into_adapter().unwrap();
+    send(&mut adapter, false);
+    assert_eq!(read(&client, listener), cookie);
 }
