@@ -103,7 +103,13 @@ fn classify(result: io::Result<usize>, run: Run, enabled: &mut bool) -> io::Resu
         Err(error)
             if matches!(
                 error.raw_os_error(),
-                Some(libc::ENOPROTOOPT | libc::EOPNOTSUPP | libc::EINVAL | libc::EMSGSIZE | libc::EIO)
+                Some(
+                    libc::ENOPROTOOPT
+                        | libc::EOPNOTSUPP
+                        | libc::EINVAL
+                        | libc::EMSGSIZE
+                        | libc::EIO
+                )
             ) =>
         {
             *enabled = false;
@@ -278,7 +284,9 @@ mod tests {
     #[test]
     fn real_socket_preserves_bytes_and_short_final_segment() {
         let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
-        receiver.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        receiver
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
         let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
         sender.connect(receiver.local_addr().unwrap()).unwrap();
         let slots = [[11u8; 64], [22u8; 64], [33u8; 64]];
