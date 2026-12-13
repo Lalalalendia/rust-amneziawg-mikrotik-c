@@ -93,7 +93,9 @@ fn transport_round_trip(padding: usize, ranged: bool, hp: bool) {
         assert!(!encoded.prelude_required);
         assert!(wire[encoded.length..].iter().all(|b| *b == 0x55));
         let mut restored = [0x55; MAX_FRAME];
-        let decoded = codec.decode(&wire[..encoded.length], &mut restored).unwrap();
+        let decoded = codec
+            .decode(&wire[..encoded.length], &mut restored)
+            .unwrap();
         assert_eq!(decoded.kind, MessageKind::Transport);
         assert_eq!(decoded.length, size);
         assert_eq!(&restored[..size], native.as_slice());
