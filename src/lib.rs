@@ -2,6 +2,7 @@
 
 //! Development foundation and bounded parsing primitives. The runtime is not implemented.
 
+pub mod buffer;
 pub mod config;
 pub mod crypto;
 pub mod protocol;
