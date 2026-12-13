@@ -245,6 +245,8 @@ def measure(binary, backend, cpus, direction, size, rate, identity=False):
         cmd = ["taskset", "-c", str(cpus[1]), str(binary.resolve())]
         if backend == "wait":
             params["AWG_TEST_WAIT"] = "1"
+        if backend == "batch_wait":
+            params["AWG_TEST_BATCH_WAIT"] = "1"
         if backend != "c":
             cmd.extend(str(a[1]) for a in (front, client.getsockname(), server.getsockname()))
         proc = subprocess.Popen(
@@ -277,6 +279,7 @@ def main():
     parser.add_argument("--rust", type=Path, required=True)
     parser.add_argument("--relay", type=Path, help="add codec-free Rust relay; use identity profile")
     parser.add_argument("--wait", action="store_true", help="compare Rust readiness wait")
+    parser.add_argument("--batch", type=Path, help="compare codec-free batch busy and wait")
     args = parser.parse_args()
     cpus = sorted(os.sched_getaffinity(0))
     if len(cpus) < 3:
@@ -293,12 +296,15 @@ def main():
         owners.append(("relay", args.relay))
     if args.wait:
         owners.append(("wait", args.rust))
+    if args.batch:
+        owners.extend([("batch", args.batch), ("batch_wait", args.batch)])
+    rates = (200_000, 350_000) if args.batch else RATES
     for sample in range(REPEATS):
         for size in SIZES:
             for direction in ("outbound", "inbound"):
-                for rate in RATES:
+                for rate in rates:
                     for backend, binary in owners[::1 if sample % 2 == 0 else -1]:
-                        result = measure(binary, backend, cpus, direction, size, rate, bool(args.relay or args.wait))
+                        result = measure(binary, backend, cpus, direction, size, rate, bool(args.relay or args.wait or args.batch))
                         writer.writerow([sample, backend, direction, size, rate, *result])
                         sys.stdout.flush()
 
