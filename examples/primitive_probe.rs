@@ -52,11 +52,7 @@ impl Operation {
     }
 }
 
-fn measure(
-    operation: Operation,
-    length: usize,
-    iterations: u32,
-) -> Result<(), StreamExhausted> {
+fn measure(operation: Operation, length: usize, iterations: u32) -> Result<(), StreamExhausted> {
     let mut data = [0u8; 4096];
     for (byte, value) in data.iter_mut().zip((0..=u8::MAX).cycle()) {
         *byte = value;
