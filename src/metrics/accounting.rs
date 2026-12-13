@@ -105,6 +105,26 @@ impl ResourceUsage {
         Ok(())
     }
 
+    /// Temporarily reserve logical units for one synchronous operation.
+    ///
+    /// The operation may inspect but cannot mutate this ledger. The balance
+    /// is restored on return (including a returned error) or during panic
+    /// unwinding. The historical peak is retained. The operation must not
+    /// return or otherwise retain a resource charged to this temporary scope.
+    ///
+    /// This does not acquire or release external resources, nor recover from
+    /// process abort. Only the logical reservation is automatically restored.
+    pub fn with_temporary_reservation<T>(
+        &mut self,
+        units: u64,
+        operation: impl FnOnce(&Self) -> T,
+    ) -> Result<T, UsageError> {
+        let prior = self.current;
+        self.reserve(units)?;
+        let scope = TemporaryReservation { usage: self, prior };
+        Ok(operation(&*scope.usage))
+    }
+
     /// Release recorded units without reducing the historical peak.
     pub fn release(&mut self, units: u64) -> Result<(), UsageError> {
         let next = self
@@ -113,5 +133,18 @@ impl ResourceUsage {
             .ok_or(UsageError::ReleaseExceedsUsage)?;
         self.current = next;
         Ok(())
+    }
+}
+
+/// Private and never exposed to the callback. Its exclusive borrow prevents
+/// changes to the balance other than this reservation for the entire scope.
+struct TemporaryReservation<'a> {
+    usage: &'a mut ResourceUsage,
+    prior: u64,
+}
+
+impl Drop for TemporaryReservation<'_> {
+    fn drop(&mut self) {
+        self.usage.current = self.prior;
     }
 }

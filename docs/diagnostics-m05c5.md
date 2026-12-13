@@ -1,0 +1,7 @@
+# M05C5 — scoped logical resource reservations
+
+Add a synchronous temporary-reservation operation to the existing generic ResourceUsage ledger. An exclusive borrow covers the whole operation; the callback receives only a shared ledger view. Rejected reservations never invoke the callback. A private Drop guard restores the previous recorded balance on ordinary return, returned errors and panic unwinding, while preserving the historical peak. There is no public guard to accidentally forget and no duplicate implementation of limit arithmetic.
+
+This operation accounts for temporary work only. It does not own or release external resources, detect leaked resources, handle process abort, impose a deadline, or make a callback safe to run concurrently. A caller must not let any resource charged to the temporary scope outlive the operation. Existing manual reserve/release and component lifecycle APIs remain unchanged. No operational runtime, network or protocol code is modified.
+
+Five offline tests cover normal return, an error return, admission rejection without callback execution, a synthetic owned local value dropped exactly once during panic unwinding, and 450 small-limit model cases. The synthetic Drop observation is evidence of this Rust scope's cleanup behavior, not a proof of socket or OS resource cleanup. No dependencies or unsafe are added. Full M05C acceptance remains separate.
