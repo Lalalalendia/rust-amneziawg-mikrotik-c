@@ -1,5 +1,10 @@
-use super::*;
+use zeroize::{Zeroize, Zeroizing};
+
+use super::super::profile::{Conversion, FrameError, MAX_FRAME, WireProfile, rewrite};
+use super::Match;
 use crate::config::number::NumberRange;
+use crate::crypto::stream::keystream_at;
+use crate::protocol::native::{COOKIE_BYTES, INITIATION_BYTES, RESPONSE_BYTES};
 
 fn profile(hp: bool, ranged: bool, trailers: bool, reverse: bool) -> WireProfile {
     let headers = std::array::from_fn(|i| {
