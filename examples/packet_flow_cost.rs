@@ -21,6 +21,8 @@ fn profile(id: usize, mode: Mode) -> WireProfile {
     values.insert("AWG_SERVER_PUB".into(), STANDARD.encode([17; 32]));
     values.insert("AWG_CLIENT_PUB".into(), STANDARD.encode([34; 32]));
     values.insert("AWG_JC".into(), "0".into());
+    values.insert("AWG_JMIN".into(), "2".into());
+    values.insert("AWG_JMAX".into(), "8".into());
     for i in 1..=4 {
         let pad = if id == 0 { 0 } else { 16 };
         let low = if id == 0 { i } else { i * 100 };
@@ -96,9 +98,10 @@ fn sample(id: usize, size: usize) {
     let native = corpus(size);
     let wire = wire_corpus(&tx, &rx, &native);
     let count = CORPUS * ROUNDS;
-    for (name, codec, packets, encode) in
-        [("encode", &tx, &native, true), ("decode", &rx, &wire, false)]
-    {
+    for (name, codec, packets, encode) in [
+        ("encode", &tx, &native, true),
+        ("decode", &rx, &wire, false),
+    ] {
         black_box(timed(codec, packets, encode, 4));
         for repetition in 0..SAMPLES {
             let ns = timed(codec, packets, encode, ROUNDS);
@@ -113,7 +116,7 @@ fn sample(id: usize, size: usize) {
 
 fn main() {
     println!("profile,native_bytes,wire_bytes,operation,repetition,packets,elapsed_ns");
-    for id in 0..PROFILES.len() {
+    for (id, _) in PROFILES.iter().enumerate() {
         for size in SIZES {
             sample(id, size);
         }
@@ -126,7 +129,7 @@ mod tests {
 
     #[test]
     fn all_probe_profiles_restore_the_synthetic_corpus() {
-        for id in 0..PROFILES.len() {
+        for (id, _) in PROFILES.iter().enumerate() {
             let tx = profile(id, Mode::Normal);
             let rx = profile(id, Mode::Reverse);
             for size in SIZES {
