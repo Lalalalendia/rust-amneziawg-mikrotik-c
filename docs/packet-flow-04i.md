@@ -13,3 +13,19 @@ Three differential tests: compare four-byte mask vs sixteen-byte prefix over 256
 ## Same-host A/B
 
 New gamma workflow builds both this candidate and frozen Rust at 85292d2d using identical locked dependencies, identical cost-probe source, Rust 1.100.1, static musl and same logical CPU. Alternate baseline/candidate/candidate/baseline. Two complete runs per implementation ×160 samples =640 samples, ten per profile/size/operation group. Each execution independently generates its synthetic corpus (same shapes and distribution, not identical ciphertext). Report medians and ranges; benchmark time is wall-clock operation time, not end-to-end throughput. Include identity and outbound controls to identify regressions. Preserve host/build/CPU provenance. Measure independently from the existing frozen C and protected loopback experiments. Require all functional, security and repository gates; candidate speedup and non-regression remain unmeasured. Follow with same-host matched protected adapter comparison if codec result is useful; no production capacity claim.
+
+
+## First measurements and adapter A/B
+
+Initial candidate d786fca8 passed the 640-row gamma A/B workflow (49150523005). Median ns/decode, baseline → candidate:
+
+| Profile | 64 B | 512 B | 1200 B | 1400 B |
+|---|---:|---:|---:|---:|
+| fixed_hp | 306.05→170.67 | 316.94→184.44 | 331.92→196.24 | 335.06→199.04 |
+| range_hp | 305.45→170.45 | 317.06→183.76 | 332.31→197.09 | 336.09→198.18 |
+
+Protected decode cost decreased by 40.59–44.23% across all eight groups. At 1400 B fixed HP the observed saving is 136.02 ns per isolated operation. This is not a measured adapter CPU or throughput saving. All protected-decode baseline/candidate min–max ranges are separated in this run. Unprotected 64 B identity decode 22.72→24.32 ns (+7.04%, 1.60 ns absolute); fixed-pad 64 B decode 26.87→28.02 ns (+4.28%). Other unprotected decode changes range from -0.95% to +3.22%. Recheck small regressions before acceptance rather than claiming universal improvement. Encode is unchanged in source, and its measured medians vary slightly. No change to encryption or entropy policy.
+
+Repository rules and Foundation stable initially stopped on the same rustfmt layout of the filter expression. Applied the exact formatting correction. All other functional/security gates still require acceptance of the corrected head.
+
+Extend the protected profile workflow with a prior-base Rust mapped-batch owner built from the exact pull-request base SHA (same checked-out revision on manual runs), using the pinned toolchain and separate build. Record baseline SHA and executable checksum, preserve C, single wait, mapped batch and drain controls. Each profile now has 80 adapter rows, 240 total, plus the same direct calibration. Compare baseline and candidate mapped batch under the same profile/size/direction/rate and placement; reverse participant order on the second repeat. For this PR, the mapped-batch example and lockfile are unchanged from base, so the pair isolates the codec change subject to host variance. For future changes the base comparison measures the entire PR delta, not necessarily a single mechanism. Retain the same offered-rate and packet integrity constraints. This A/B does not yet have results. No entropy change is bundled into this candidate.
