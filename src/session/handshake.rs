@@ -1,0 +1,162 @@
+//! Bound one outstanding server-initiated handshake per peer. The token is
+//! correlation state, not evidence that a received message is authentic.
+
+use std::time::{Duration, Instant};
+
+use super::delivery::Delivery;
+use super::{Pending, PendingToken, Route, SessionError, Sessions, Ticket, index};
+use crate::protocol::native::NativeHeader;
+
+const WAIT: Duration = Duration::from_secs(15);
+
+fn timely(pending: Pending, now: Instant) -> bool {
+    now >= pending.sent_at && now.saturating_duration_since(pending.sent_at) < WAIT
+}
+
+impl Sessions {
+    pub(super) fn pending_current(
+        &self,
+        token: PendingToken,
+        now: Instant,
+    ) -> Result<Pending, SessionError> {
+        let pending = self.pending[usize::from(token.peer)]
+            .filter(|entry| entry.token == token && timely(*entry, now))
+            .ok_or(SessionError::Stale)?;
+        let entry = self.current_entry(pending.ticket, now)?;
+        if token.owner != self.owner
+            || entry.binding_revision != pending.revision
+            || entry.route.peer != token.peer
+            || self.by_peer(token.peer, now) != Some(pending.ticket)
+        {
+            return Err(SessionError::Stale);
+        }
+        Ok(pending)
+    }
+
+    fn reverse_busy(&self, server: u32, now: Instant) -> bool {
+        self.reverse[index(server)].is_some_and(|slot| self.active(slot, now).is_some())
+    }
+
+    /// The caller invokes this only after a successful send to the exact
+    /// resolved destination. Preparing output alone must not create state.
+    /// A duplicate confirmation of the same live initiation is idempotent
+    /// and never extends its original deadline.
+    pub fn confirm_initiation_sent(
+        &mut self,
+        delivery: &Delivery<'_>,
+        now: Instant,
+    ) -> Result<PendingToken, SessionError> {
+        let (server, ticket, revision) = delivery
+            .initiation_snapshot()
+            .ok_or(SessionError::Invalid)?;
+        if server == 0 {
+            return Err(SessionError::Invalid);
+        }
+        let route = self
+            .resolve_delivery(delivery, now)
+            .ok_or(SessionError::Stale)?;
+        let slot = usize::from(route.peer);
+        if let Some(old) = self.pending[slot] {
+            if old.server == server
+                && old.ticket == ticket
+                && old.revision == revision
+                && self.pending_current(old.token, now).is_ok()
+            {
+                return Ok(old.token);
+            }
+        }
+        if self.reverse_busy(server, now)
+            || self.pending.iter().flatten().any(|entry| {
+                entry.token.peer != route.peer && entry.server == server && timely(*entry, now)
+            })
+        {
+            return Err(SessionError::Capacity);
+        }
+        let token = PendingToken {
+            owner: self.owner,
+            peer: route.peer,
+            generation: self.generation()?,
+        };
+        self.pending[slot] = Some(Pending {
+            token,
+            ticket,
+            revision,
+            server,
+            sent_at: now,
+        });
+        Ok(token)
+    }
+
+    /// Capture only in a trusted, current observation path. Never refresh
+    /// a delayed packet's authorization by looking up its receiver again.
+    pub fn capture_pending(&self, peer: u8, server: u32, now: Instant) -> Option<PendingToken> {
+        let pending = self.pending[usize::from(peer)]?;
+        if pending.server != server {
+            return None;
+        }
+        self.pending_current(pending.token, now).ok()?;
+        Some(pending.token)
+    }
+
+    fn bind_response(
+        &mut self,
+        sender: u32,
+        pending: Pending,
+        source: Route,
+        now: Instant,
+    ) -> Result<Ticket, SessionError> {
+        if sender == 0 {
+            return Err(SessionError::Invalid);
+        }
+        let slot = self.probe(sender, now)?;
+        if self.active(slot, now).is_some() {
+            return Err(SessionError::Ownership);
+        }
+        // Check the reverse slot before admission. The new entry has no
+        // old binding or binding-revision history, and this is one owner.
+        if self.reverse_busy(pending.server, now) {
+            return Err(SessionError::Capacity);
+        }
+        let ticket = self.admit(sender, source, now)?;
+        self.bind_server(ticket, pending.server, now)?;
+        self.pending[usize::from(source.peer)] = None;
+        Ok(ticket)
+    }
+
+    pub(super) fn admit_pending(
+        &mut self,
+        header: NativeHeader,
+        token: PendingToken,
+        source: Route,
+        now: Instant,
+    ) -> Result<(Ticket, Option<PendingToken>), SessionError> {
+        let pending = self.pending_current(token, now)?;
+        let entry = self.current_entry(pending.ticket, now)?;
+        if entry.route != source {
+            return Err(SessionError::Ownership);
+        }
+        match header {
+            NativeHeader::Response { sender, receiver } if receiver == pending.server => {
+                let ticket = self.bind_response(sender, pending, source, now)?;
+                Ok((ticket, None))
+            }
+            NativeHeader::Cookie { receiver } if receiver == pending.server => {
+                // A cookie is not a completed handshake and changes no
+                // session or deadline. Revalidate the pending token on send.
+                Ok((pending.ticket, Some(token)))
+            }
+            NativeHeader::Response { .. } | NativeHeader::Cookie { .. } => {
+                Err(SessionError::Ownership)
+            }
+            _ => Err(SessionError::Invalid),
+        }
+    }
+
+    pub(super) fn expire_pending(&mut self, now: Instant) {
+        for entry in &mut self.pending {
+            if entry.is_some_and(|pending| !timely(pending, now)) {
+                *entry = None;
+            }
+        }
+    }
+}

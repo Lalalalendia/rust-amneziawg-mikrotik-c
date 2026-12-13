@@ -1,3 +1,8 @@
+#[path = "session_routing/ingress.rs"]
+mod ingress;
+
+use awg_proxy_rust::protocol::native::NativeMessage;
+use awg_proxy_rust::session::delivery::Target;
 use awg_proxy_rust::session::{Route, SessionError, Sessions};
 use std::time::{Duration, Instant};
 
@@ -154,4 +159,176 @@ fn a_ticket_does_not_cross_tables_and_expiry_is_checked_without_sweeping() {
         second.admit(3, Route { profile: 4, ..a }, now).err(),
         Some(SessionError::Invalid)
     );
+}
+
+fn native(kind: u32, sender: u32, receiver: u32) -> Vec<u8> {
+    let length = match kind {
+        1 => 148,
+        2 => 92,
+        3 => 64,
+        4 => 32,
+        _ => panic!("test message type"),
+    };
+    let mut bytes = vec![0; length];
+    bytes[..4].copy_from_slice(&kind.to_le_bytes());
+    if kind <= 2 {
+        bytes[4..8].copy_from_slice(&sender.to_le_bytes());
+        if kind == 2 {
+            bytes[8..12].copy_from_slice(&receiver.to_le_bytes());
+        }
+    } else {
+        bytes[4..8].copy_from_slice(&receiver.to_le_bytes());
+    }
+    bytes
+}
+
+fn message(bytes: &[u8]) -> NativeMessage<'_> {
+    NativeMessage::parse(bytes, 1500).unwrap()
+}
+
+#[test]
+fn approved_delivery_uses_exact_ticket_and_response_binding() {
+    let now = Instant::now();
+    let mut table = Sessions::new(TTL).unwrap();
+    let a = route(1, "127.0.0.1:101");
+    let b = Route { peer: 2, ..a };
+    let first = table.admit(10, a, now).unwrap();
+    let second = table.admit(20, b, now).unwrap();
+    let response = native(2, 100, 10);
+    let data = native(4, 0, 10);
+    let cookie = native(3, 0, 10);
+    assert_eq!(
+        table
+            .plan_approved_delivery(message(&response), Target::Session(second), now)
+            .err(),
+        Some(SessionError::Ownership)
+    );
+    assert_eq!(
+        table
+            .plan_approved_delivery(message(&data), Target::Session(first), now)
+            .err(),
+        Some(SessionError::Stale)
+    );
+    let early = table
+        .plan_approved_delivery(message(&cookie), Target::Session(first), now)
+        .unwrap();
+    assert!(table.resolve_delivery(&early, now) == Some(a));
+
+    let planned = table
+        .plan_approved_delivery(message(&response), Target::Session(first), now)
+        .unwrap();
+    assert_eq!(planned.native(), response.as_slice());
+    assert!(table.resolve_delivery(&planned, now) == Some(a));
+    assert!(table.resolve_delivery(&early, now).is_none());
+    let payload = table
+        .plan_approved_delivery(message(&data), Target::Session(first), now)
+        .unwrap();
+    assert!(table.resolve_delivery(&payload, now) == Some(a));
+    assert_eq!(
+        table.observe(2, 100, b.address, 1, now),
+        Err(SessionError::Ownership)
+    );
+}
+
+#[test]
+fn approved_response_cannot_rebind_an_existing_or_conflicting_index() {
+    let now = Instant::now();
+    let mut table = Sessions::new(TTL).unwrap();
+    let a = route(1, "127.0.0.1:1");
+    let b = route(2, "127.0.0.1:2");
+    let first = table.admit(10, a, now).unwrap();
+    let second = table.admit(20, b, now).unwrap();
+    let original = native(2, 100, 10);
+    let conflicting = native(2, 4196, 20);
+    let rebind = native(2, 101, 10);
+    let plan = table
+        .plan_approved_delivery(message(&original), Target::Session(first), now)
+        .unwrap();
+    assert_eq!(
+        table
+            .plan_approved_delivery(message(&conflicting), Target::Session(second), now)
+            .err(),
+        Some(SessionError::Capacity)
+    );
+    assert_eq!(
+        table
+            .plan_approved_delivery(message(&rebind), Target::Session(first), now)
+            .err(),
+        Some(SessionError::Ownership)
+    );
+    assert!(table.resolve_delivery(&plan, now) == Some(a));
+    assert!(!table.observe(1, 100, a.address, 0, now).unwrap());
+    assert_eq!(
+        table.observe(2, 4196, b.address, 0, now),
+        Err(SessionError::Stale)
+    );
+}
+
+#[test]
+fn server_initiation_requires_explicit_peer_and_latest_live_binding() {
+    let now = Instant::now();
+    let mut table = Sessions::new(TTL).unwrap();
+    let a = route(1, "127.0.0.1:1");
+    let b = route(2, "127.0.0.1:2");
+    let first = table.admit(10, a, now).unwrap();
+    table.admit(20, b, now).unwrap();
+    let init = native(1, 100, 0);
+    assert_eq!(
+        table
+            .plan_approved_delivery(message(&init), Target::Session(first), now)
+            .err(),
+        Some(SessionError::Invalid)
+    );
+    assert_eq!(
+        table
+            .plan_approved_delivery(message(&init), Target::Initiate(3), now)
+            .err(),
+        Some(SessionError::Stale)
+    );
+    let plan = table
+        .plan_approved_delivery(message(&init), Target::Initiate(1), now)
+        .unwrap();
+    assert!(table.resolve_delivery(&plan, now) == Some(a));
+    let later = now + Duration::from_secs(1);
+    table.admit(11, a, later).unwrap();
+    assert!(table.resolve_delivery(&plan, later).is_none());
+    let other = table
+        .plan_approved_delivery(message(&init), Target::Initiate(2), later)
+        .unwrap();
+    assert!(table.resolve_delivery(&other, later) == Some(b));
+}
+
+#[test]
+fn approved_delivery_rechecks_epoch_binding_and_deadline() {
+    let now = Instant::now();
+    let mut table = Sessions::new(TTL).unwrap();
+    let mut foreign = Sessions::new(TTL).unwrap();
+    let a = route(1, "127.0.0.1:1");
+    let moved = route(1, "[::1]:2");
+    let old = table.admit(10, a, now).unwrap();
+    foreign.admit(10, a, now).unwrap();
+    let data = native(4, 0, 10);
+    table.bind_server(old, 100, now).unwrap();
+    let plan = table
+        .plan_approved_delivery(message(&data), Target::Session(old), now)
+        .unwrap();
+    assert!(foreign.resolve_delivery(&plan, now).is_none());
+    assert!(table.resolve_delivery(&plan, now + TTL).is_none());
+    table.bind_server(old, 101, now).unwrap();
+    assert!(table.resolve_delivery(&plan, now).is_none());
+    table.bind_server(old, 100, now).unwrap();
+    assert!(table.resolve_delivery(&plan, now).is_none());
+    table.bind_server(old, 101, now).unwrap();
+    let fresh = table
+        .plan_approved_delivery(message(&data), Target::Session(old), now)
+        .unwrap();
+    assert!(table.observe(1, 101, moved.address, 1, now).unwrap());
+    assert!(table.resolve_delivery(&fresh, now).is_none());
+    let current = table.lookup(10, now).unwrap();
+    let plan = table
+        .plan_approved_delivery(message(&data), Target::Session(current), now)
+        .unwrap();
+    assert!(table.resolve_delivery(&plan, now) == Some(moved));
+    table.admit(10, a, now + TTL).unwrap();
+    assert!(table.resolve_delivery(&plan, now + TTL).is_none());
 }
