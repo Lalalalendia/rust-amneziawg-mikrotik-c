@@ -72,7 +72,7 @@ fn first_word_matches_previous_four_byte_stream() {
         let mut stream = Zeroizing::new([0; 16]);
         keystream_at(rx.key.as_ref().unwrap(), &nonce, 0, &mut previous).unwrap();
         assert_eq!(
-            rx.type_mask(&nonce, Some(&mut *stream)).unwrap(),
+            rx.type_mask(&nonce, Some(&mut stream)).unwrap(),
             u32::from_le_bytes(previous)
         );
     }
@@ -133,8 +133,5 @@ fn invalid_lengths_and_short_prefix_keep_error_contract() {
     let mut native = [0x59; 64];
     native[..4].copy_from_slice(&4u32.to_le_bytes());
     check(&rx, &native, MAX_FRAME);
-    assert_eq!(
-        rx.decode(&native, &mut [0; 64]),
-        Err(FrameError::Size)
-    );
+    assert_eq!(rx.decode(&native, &mut [0; 64]), Err(FrameError::Size));
 }
