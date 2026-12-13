@@ -551,6 +551,14 @@ mod linux {
                     .unwrap()
             );
             assert_eq!(wire, saved);
+            let mut slot = [0; STRIDE];
+            let mut scratch = [0; CAP];
+            slot[..handshake.len()].copy_from_slice(&handshake);
+            let length = convert_slot(&profile, true, &mut slot, handshake.len(), &mut scratch)
+                .unwrap();
+            assert_eq!(length, encoded.length);
+            assert_eq!(&slot[..length], &saved[..length]);
+            assert_eq!(scratch, [0; CAP]);
             for profile in [
                 profile_with(&[("AWG_S4", "16")]),
                 profile_with(&[("AWG_H4", "400-410")]),
@@ -568,6 +576,30 @@ mod linux {
                         .unwrap()
                 );
                 assert_eq!(packet, before);
+            }
+        }
+
+        #[test]
+        fn rejected_transport_lengths_leave_input_unchanged() {
+            let profile = test_profile();
+            let mut native = [0x59; STRIDE];
+            native[..4].copy_from_slice(&4u32.to_le_bytes());
+            let mut wire = native;
+            wire[..4].copy_from_slice(&400u32.to_le_bytes());
+            let original_native = native;
+            let original_wire = wire;
+            for length in (0..32).chain(std::iter::once(STRIDE)) {
+                let mut out = [0; CAP];
+                assert_eq!(
+                    profile.try_encode_transport_in_place(&mut native[..length]),
+                    profile.encode(&original_native[..length], &mut out, CAP).map(|_| true)
+                );
+                assert_eq!(
+                    profile.try_decode_transport_in_place(&mut wire[..length]),
+                    profile.decode(&original_wire[..length], &mut out).map(|_| true)
+                );
+                assert_eq!(native, original_native);
+                assert_eq!(wire, original_wire);
             }
         }
 
