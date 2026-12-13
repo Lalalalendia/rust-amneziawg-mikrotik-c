@@ -64,10 +64,7 @@ pub struct RunReport {
 
 fn productive(progress: Progress) -> bool {
     matches!(progress.receive, Receive::Queued(_))
-        || matches!(
-            progress.transmit,
-            Transmit::Sent(_) | Transmit::Expired(_)
-        )
+        || matches!(progress.transmit, Transmit::Sent(_) | Transmit::Expired(_))
 }
 
 impl RunCounts {
@@ -134,8 +131,16 @@ mod tests {
     fn only_actual_admission_or_transmit_progress_skips_wait() {
         for (receive, transmit, expected) in [
             (Receive::Idle, Transmit::Idle, false),
-            (Receive::Backpressure, Transmit::Deferred(ErrorKind::WouldBlock), false),
-            (Receive::Failed(ErrorKind::InvalidData), Transmit::Idle, false),
+            (
+                Receive::Backpressure,
+                Transmit::Deferred(ErrorKind::WouldBlock),
+                false,
+            ),
+            (
+                Receive::Failed(ErrorKind::InvalidData),
+                Transmit::Idle,
+                false,
+            ),
             (Receive::Oversized, Transmit::Idle, false),
             (Receive::Idle, Transmit::Failed(ErrorKind::Other), false),
             (Receive::Queued(0), Transmit::Idle, true),

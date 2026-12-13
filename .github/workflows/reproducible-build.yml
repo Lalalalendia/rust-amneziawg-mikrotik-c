@@ -1,0 +1,41 @@
+name: Reproducible development builds
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/reproducible-build.yml'
+      - 'tools/reproducible_build.sh'
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - '.cargo/**'
+      - 'rust-toolchain*'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-linux-musl
+          - aarch64-unknown-linux-musl
+          - armv7-unknown-linux-musleabihf
+          - armv5te-unknown-linux-musleabi
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --target "${{ matrix.target }}"
+      - name: Compare independent build outputs
+        run: bash tools/reproducible_build.sh "${{ matrix.target }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: reproducibility-${{ matrix.target }}
+          path: reproducibility-evidence/
+          retention-days: 30
+          if-no-files-found: warn
