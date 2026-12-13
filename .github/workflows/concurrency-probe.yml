@@ -1,0 +1,67 @@
+name: Concurrency lifetime probe
+on:
+  pull_request:
+    paths:
+      - 'examples/concurrency_probe.rs'
+      - 'tests/reference/concurrency_fd_probe.c'
+      - 'docs/concurrency-01.md'
+      - '.github/workflows/concurrency-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Lalalalendia/amneziawg-mikrotik-c
+          ref: 299ed4f8fea83c85a96f3096c50a36eda74a0e95
+          path: reference
+          persist-credentials: false
+      - run: test "$(git -C reference rev-parse HEAD)" = 299ed4f8fea83c85a96f3096c50a36eda74a0e95
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Controlled frozen reference path
+        run: |
+          mkdir -p concurrency-evidence
+          cc -g -Wall -Wextra -Werror -std=c11 -D_GNU_SOURCE -pthread \
+            -Ireference/src tests/reference/concurrency_fd_probe.c \
+            reference/src/{blake2s,chacha20,cps,transform,fastrand,base64,log}.c \
+            -o /tmp/concurrency-fd-probe
+          set -o pipefail
+          timeout 15 /tmp/concurrency-fd-probe | tee concurrency-evidence/reference.txt
+      - name: Rust candidate correctness
+        run: |
+          set -o pipefail
+          cargo +1.100.1 test --locked --example concurrency_probe -- --test-threads=1 | tee concurrency-evidence/rust-tests.txt
+      - name: Paired loopback cost samples
+        run: |
+          cargo +1.100.1 build --release --locked --example concurrency_probe
+          uname -a > concurrency-evidence/platform.txt
+          rustc +1.100.1 --version >> concurrency-evidence/platform.txt
+          lscpu >> concurrency-evidence/platform.txt
+          echo 'sample,candidate,batch_size,payload_bytes,datagrams,elapsed_ns,batch_p50_ns,batch_p99_ns' > concurrency-evidence/samples.csv
+          candidates=(lock arc owner)
+          for batch in 1 32; do
+            for bytes in 128 1200; do
+              for sample in 0 1 2 3 4; do
+                for offset in 0 1 2; do
+                  candidate="${candidates[$(((sample + offset) % 3))]}"
+                  row=$(timeout 30 /usr/bin/time -f "candidate=$candidate batch=$batch bytes=$bytes sample=$sample user_s=%U sys_s=%S max_rss_kb=%M" \
+                    -a -o concurrency-evidence/resources.txt target/release/examples/concurrency_probe "$candidate" "$batch" "$bytes")
+                  printf '%s,%s\n' "$sample" "$row" | tee -a concurrency-evidence/samples.csv
+                done
+              done
+            done
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: concurrency-evidence
+          path: concurrency-evidence/
+          if-no-files-found: warn
+          retention-days: 30
