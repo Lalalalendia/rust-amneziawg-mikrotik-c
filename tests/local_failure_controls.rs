@@ -35,13 +35,7 @@ fn check_release(usage: &mut ResourceUsage, amount: u64, current: &mut u64) {
     }
 }
 
-fn check_scope(
-    usage: &mut ResourceUsage,
-    amount: u64,
-    current: u64,
-    peak: &mut u64,
-    fail: bool,
-) {
+fn check_scope(usage: &mut ResourceUsage, amount: u64, current: u64, peak: &mut u64, fail: bool) {
     let called = Cell::new(false);
     let result = usage.with_temporary_reservation(amount, |active| {
         called.set(true);
