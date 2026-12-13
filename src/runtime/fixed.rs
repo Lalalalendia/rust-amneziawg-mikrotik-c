@@ -1,5 +1,7 @@
 //! A fixed pair of pre-authorized endpoints. No discovery, roaming or routing.
 
+pub mod family;
+
 use std::io::{self, ErrorKind};
 use std::net::SocketAddr;
 use std::sync::Arc;
