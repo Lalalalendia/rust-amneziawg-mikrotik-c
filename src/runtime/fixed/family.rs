@@ -16,6 +16,25 @@ use crate::transport::{Endpoint, Port};
 
 const WINDOW: Duration = Duration::from_secs(15);
 const RETRY_FLOOR: Duration = Duration::from_millis(250);
+const SLOWEST: Duration = Duration::from_secs(5);
+
+fn recovery_span(config: &GeneralConfig) -> Duration {
+    if !matches!(&config.remote.ports[..], [range] if range.low == range.high) {
+        return WINDOW;
+    }
+    let seconds = u64::try_from(config.timeout_seconds)
+        .ok()
+        .filter(|seconds| *seconds > 0)
+        .unwrap_or(180);
+    Duration::from_secs((seconds / 5).max(1) * 5)
+}
+
+fn retry_interval(delay: Duration, quiet: Duration) -> Duration {
+    let base = if delay.is_zero() { RETRY_FLOOR } else { delay };
+    // 13 doublings already saturate even the smallest positive delay (1 ms).
+    let windows = (quiet.as_secs() / WINDOW.as_secs()).min(13);
+    (base * (1_u32 << windows)).min(SLOWEST)
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DialStatus {
@@ -39,14 +58,16 @@ struct Replay {
 
 struct Trial {
     alternate: Port,
+    started: Instant,
     deadline: Instant,
+    recovery: bool,
     delay: Duration,
     limit: usize,
     replay: Option<Replay>,
 }
 
 /// Own the startup sockets until selection, timeout or explicit cancellation.
-/// Only the first native initiation is eligible for duplication.
+/// Only the latest admitted native initiation is eligible for duplication.
 pub struct FamilyDial {
     adapter: FixedAdapter,
     trial: Option<Trial>,
@@ -125,7 +146,9 @@ impl FamilyDial {
             Ok(alternate) => (
                 Some(Trial {
                     alternate,
+                    started: now,
                     deadline,
+                    recovery: false,
                     delay,
                     limit,
                     replay: None,
@@ -142,6 +165,28 @@ impl FamilyDial {
             trial,
             status,
         })
+    }
+
+    /// Continue a silent startup up to the reconnect or port-retry budget.
+    /// While comparing, poll also forwards one local datagram to the primary.
+    /// This does not start or reset a background timer.
+    pub fn bind_recovering(
+        pair: FixedPair,
+        profiles: &ProfileSet<'_>,
+        config: &GeneralConfig,
+        candidates: Candidates,
+        alternate: Endpoint,
+        now: Instant,
+    ) -> Result<Self, StartError> {
+        let deadline = now
+            .checked_add(recovery_span(config))
+            .ok_or(StartError::Transport(ErrorKind::InvalidInput))?;
+        let mut dial = Self::bind(pair, profiles, config, candidates, alternate, now)?;
+        if let Some(trial) = &mut dial.trial {
+            trial.deadline = deadline;
+            trial.recovery = true;
+        }
+        Ok(dial)
     }
 
     pub fn addresses(&self) -> std::io::Result<(SocketAddr, SocketAddr)> {
@@ -183,19 +228,27 @@ impl FamilyDial {
 }
 
 impl Trial {
-    fn start(&mut self, live: &mut Live, now: Instant) -> Result<(), DialStatus> {
+    fn forward(&mut self, live: &mut Live, now: Instant) -> Result<(), DialStatus> {
         let (local, primary) = live.udp.ports();
         let data = &mut live.scratch[..];
         let size = local.peek(data).map_err(|error| match error.kind() {
             ErrorKind::WouldBlock | ErrorKind::Interrupted => DialStatus::Waiting,
             kind => DialStatus::Unavailable(kind),
         })?;
-        let Some(NativeHeader::Initiation { sender }) =
-            NativeMessage::parse(&data[..size], self.limit)
-                .ok()
-                .map(|message| message.header())
-        else {
-            return Err(DialStatus::OtherTraffic);
+        let sender = match NativeMessage::parse(&data[..size], self.limit)
+            .ok()
+            .map(|message| message.header())
+        {
+            Some(NativeHeader::Initiation { sender }) => Some(sender),
+            _ if self.replay.is_none() => return Err(DialStatus::OtherTraffic),
+            Some(_) => None,
+            None => {
+                // Invalid input cannot replace the last admitted initiation.
+                local
+                    .read(data)
+                    .map_err(|e| DialStatus::Unavailable(e.kind()))?;
+                return Ok(());
+            }
         };
         let mut frame = Zeroizing::new([0; 1500]);
         let encoded = live
@@ -208,6 +261,9 @@ impl Trial {
         local
             .read(data)
             .map_err(|e| DialStatus::Unavailable(e.kind()))?;
+        let Some(sender) = sender else {
+            return Ok(());
+        };
         self.replay = Some(Replay {
             frame,
             length: encoded.length,
@@ -225,34 +281,33 @@ impl Trial {
         now: Instant,
         approve: &mut impl FnMut(SocketAddr, &[u8]) -> bool,
     ) -> DialStatus {
-        if now >= self.deadline {
+        let quiet = now.saturating_duration_since(self.started);
+        if now >= self.deadline || (self.replay.is_none() && quiet >= WINDOW) {
             return DialStatus::TimedOut;
         }
-        if self.replay.is_none() {
-            if let Err(status) = self.start(live, now) {
-                return status;
+        if let Some(replay) = &self.replay {
+            let (_, primary) = live.udp.ports();
+            if replied(primary, live, replay.sender, self.limit, approve) {
+                return DialStatus::Primary;
+            }
+            if replay.contacted
+                && replied(&self.alternate, live, replay.sender, self.limit, approve)
+            {
+                return DialStatus::Alternate;
+            }
+        }
+        if self.replay.is_none() || self.recovery {
+            match self.forward(live, now) {
+                Ok(()) | Err(DialStatus::Waiting) => {}
+                Err(status) => return status,
             }
         }
         let Some(replay) = &mut self.replay else {
             return DialStatus::Waiting;
         };
-        let (_, primary) = live.udp.ports();
-        if replied(primary, live, replay.sender, self.limit, approve) {
-            return DialStatus::Primary;
-        }
-        if replay.contacted && replied(&self.alternate, live, replay.sender, self.limit, approve) {
-            return DialStatus::Alternate;
-        }
         let (since, interval) = match replay.last_attempt {
             None => (replay.sent, self.delay),
-            Some(last) => (
-                last,
-                if self.delay.is_zero() {
-                    RETRY_FLOOR
-                } else {
-                    self.delay
-                },
-            ),
+            Some(last) => (last, retry_interval(self.delay, quiet)),
         };
         if now.saturating_duration_since(since) >= interval {
             replay.last_attempt = Some(now);
