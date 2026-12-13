@@ -42,6 +42,9 @@ jobs:
       - run: python3 tools/check_reference_surface.py --reference reference
       - run: python3 -m unittest discover -s tools -p 'test_reference_cli.py' -v
       - run: python3 tools/check_reference_cli.py --reference reference
+      - run: python3 -m unittest discover -s tools -p 'test_generator_inventory.py' -v
+      - run: python3 -m unittest discover -s tools -p 'test_reference_functions.py' -v
+      - run: python3 tools/check_generator_inventory.py --reference reference
       - run: python3 tools/check_cps_admission.py --reference reference
       - run: python3 tools/check_wire_parity.py --reference reference
       - run: python3 tools/check_native_shapes.py --reference reference
