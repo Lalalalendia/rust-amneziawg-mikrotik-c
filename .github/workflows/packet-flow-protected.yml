@@ -24,7 +24,7 @@ permissions:
 jobs:
   protected:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -34,6 +34,11 @@ jobs:
           repository: Lalalalendia/amneziawg-mikrotik-c
           ref: 299ed4f8fea83c85a96f3096c50a36eda74a0e95
           path: reference
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: baseline-rust
           persist-credentials: false
       - name: Install pinned toolchain
         run: |
@@ -46,10 +51,13 @@ jobs:
           python3 tools/packet_flow_topology.py
           python3 tools/packet_flow_topology.py --snapshot > results/cpu-before.json
           git rev-parse HEAD > results/owner
+          git -C baseline-rust rev-parse HEAD > results/baseline-rust
           git -C reference rev-parse HEAD > results/reference
           grep -Fxq 299ed4f8fea83c85a96f3096c50a36eda74a0e95 results/reference
           make -C reference build CC=musl-gcc VERSION=299ed4f8 BUILD_DIR="$PWD/results"
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo +1.100.1 build --release --locked --target x86_64-unknown-linux-musl --example loopback_owner --example loopback_batch
+          (cd baseline-rust && CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo +1.100.1 build --release --locked --target x86_64-unknown-linux-musl --example loopback_batch)
+          sha256sum baseline-rust/target/x86_64-unknown-linux-musl/release/examples/loopback_batch > results/baseline-checksum
           musl-gcc -static -O2 -flto -std=c11 -D_GNU_SOURCE -DAWG_PROTECTED_FIXTURES -Wall -Wextra -Werror -pthread \
             -I reference/src tests/reference/native_udp_load.c \
             reference/src/{blake2s,chacha20,cps,transform,fastrand,base64,log}.c -o /tmp/protected_udp_load
@@ -64,10 +72,11 @@ jobs:
           set -euo pipefail
           trap 'cat results/driver' EXIT
           for profile in fixed_pad fixed_hp range_hp; do
-            timeout 600 python3 -u tools/protected_udp_open_loop.py \
+            timeout 720 python3 -u tools/protected_udp_open_loop.py \
               --reference results/awg-proxy \
               --rust target/x86_64-unknown-linux-musl/release/examples/loopback_owner \
               --batch target/x86_64-unknown-linux-musl/release/examples/loopback_batch \
+              --baseline-batch baseline-rust/target/x86_64-unknown-linux-musl/release/examples/loopback_batch \
               --helper /tmp/protected_udp_load --profile "$profile" --drain \
               --calibration "results/direct-$profile.csv" 2>>results/driver | tee "results/samples-$profile.csv"
           done
@@ -75,7 +84,7 @@ jobs:
           import csv
           from itertools import product
           profiles = ('fixed_pad', 'fixed_hp', 'range_hp')
-          expected = set(product(('0', '1'), ('c', 'wait', 'mapped_batch_wait', 'mapped_batch_drain'),
+          expected = set(product(('0', '1'), ('c', 'wait', 'baseline_mapped_batch_wait', 'mapped_batch_wait', 'mapped_batch_drain'),
                                  ('outbound', 'inbound'), ('64', '1400'), ('80000', '350000')))
           for profile in profiles:
               with open(f'results/direct-{profile}.csv') as stream:
