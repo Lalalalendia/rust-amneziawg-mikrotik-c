@@ -6,7 +6,9 @@ manually on a selected revision to repeat. The checked-out fork must match
 299ed4f8fea83c85a96f3096c50a36eda74a0e95. The workflow records host, versions,
 checksums, revisions and raw samples. It publishes no executable.
 
-Both implementations use the same local Linux kernel, one pinned logical
+The C build uses musl-gcc and the original Makefile as in the pinned Dockerfile.
+The Rust build uses the static x86_64 musl target. Both implementations
+use the same local Linux kernel, one pinned logical
 CPU for the owner and another for the Python driver. This is a closed-loop
 IPv4 request and echo through two UDP sockets. One synthetic normal profile
 has fixed headers, no padding, no junk and no optional extensions. The C
