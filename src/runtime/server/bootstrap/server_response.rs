@@ -77,7 +77,18 @@ impl Bootstrap {
         let converted = core.codecs.decode(candidate.profile, wire, output)?;
         let native = NativeMessage::parse(&output[..converted.length], 1500)
             .map_err(|_| FrameError::InvalidNative)?;
-        let (token, hint) = self.server_response_hint(core, candidate, &native, now)?;
+        self.forward_decoded_server_response(core, candidate, &native, now, send)
+    }
+
+    pub(super) fn forward_decoded_server_response(
+        &mut self,
+        core: &ServerCore,
+        candidate: Candidate,
+        native: &NativeMessage<'_>,
+        now: Instant,
+        send: impl FnOnce(&[u8]) -> io::Result<usize>,
+    ) -> Result<ResponseHint, BootstrapError> {
+        let (token, hint) = self.server_response_hint(core, candidate, native, now)?;
         let pending = self.server_pending.as_mut().ok_or(SessionError::Stale)?;
         // This separate provisional table is keyed by the initiator's
         // server index; its reply field stores the responder's client index.

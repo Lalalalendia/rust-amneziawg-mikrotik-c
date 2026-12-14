@@ -57,6 +57,17 @@ impl Bootstrap {
         let converted = core.codecs.decode(candidate.profile, wire, output)?;
         let native = NativeMessage::parse(&output[..converted.length], 1500)
             .map_err(|_| FrameError::InvalidNative)?;
+        self.forward_decoded_static_client(core, candidate, &native, now, send)
+    }
+
+    pub(super) fn forward_decoded_static_client(
+        &self,
+        core: &ServerCore,
+        candidate: Candidate,
+        native: &NativeMessage<'_>,
+        now: Instant,
+        send: impl FnOnce(&[u8]) -> io::Result<usize>,
+    ) -> Result<(), BootstrapError> {
         let NativeHeader::Transport { receiver, .. } = native.header() else {
             return Err(SessionError::Invalid.into());
         };
