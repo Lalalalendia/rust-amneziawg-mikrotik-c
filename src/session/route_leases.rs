@@ -37,6 +37,7 @@ impl RouteLease {
 pub(crate) struct RouteLeases {
     slots: Vec<Option<RouteLease>>,
     reverse: Vec<Option<usize>>,
+    rehandshake: bool,
 }
 
 /// All fallible checks precede the send; commit cannot fail or allocate.
@@ -61,7 +62,14 @@ impl RouteLeases {
         Ok(Self {
             slots: storage(CAPACITY)?,
             reverse: storage(CAPACITY)?,
+            rehandshake: false,
         })
+    }
+
+    pub(crate) fn with_rehandshake() -> Result<Self, SessionError> {
+        let mut table = Self::new()?;
+        table.rehandshake = true;
+        Ok(table)
     }
 
     fn occupied(&self, slot: usize, now: Instant) -> Option<RouteLease> {
@@ -118,13 +126,14 @@ impl RouteLeases {
         {
             return Err(SessionError::Capacity);
         }
-        // The original C keeps same-address rekeys alive concurrently.
-        // This static experiment refuses any same-peer route move.
+        // Default static mode refuses a different address. The separate
+        // rehandshake experiment permits only a new independent lease;
+        // it never rewrites an existing lease or changes its profile.
         if self.slots.iter().flatten().any(|old| {
             old.occupied(now)
                 && old.route.peer == entry.route.peer
-                && (old.route.address != entry.route.address
-                    || old.route.profile != entry.route.profile)
+                && (old.route.profile != entry.route.profile
+                    || (!self.rehandshake && old.route.address != entry.route.address))
         }) {
             return Err(SessionError::Ownership);
         }

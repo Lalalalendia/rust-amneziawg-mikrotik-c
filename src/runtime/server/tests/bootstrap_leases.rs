@@ -163,3 +163,43 @@ fn failed_send_and_live_index_or_address_conflict_preserve_old_routes() {
     exchange(&boot, &core, a, (10, 100), later);
     assert!(core.sessions.lookup(10, later).is_none());
 }
+
+#[test]
+fn fresh_handshake_at_new_port_keeps_old_and_other_peer_routes_immutable() {
+    let now = Instant::now();
+    let core = core();
+    let mut boot = Bootstrap::with_rehandshake_leases(&core).unwrap();
+    let a = source(0);
+    let b = source(1);
+    let moved = Candidate {
+        address: "127.0.0.1:3030".parse().unwrap(),
+        ..a
+    };
+    let first = open(&mut boot, &core, a, 10, now);
+    reply(&mut boot, &core, first, 0, (10, 100), now);
+    let other = open(&mut boot, &core, b, 20, now);
+    reply(&mut boot, &core, other, 1, (20, 200), now);
+
+    let later = now + Duration::from_secs(16);
+    let wire = encode(&client(0, 0), &data(100, 3));
+    assert!(
+        boot.forward_static_client(&core, moved, &wire, &mut [0; 1500], later, |_| {
+            panic!("transport alone changed address")
+        })
+        .is_err()
+    );
+    exchange(&boot, &core, a, (10, 100), later);
+    let fresh = open(&mut boot, &core, moved, 11, later);
+    reply(&mut boot, &core, fresh, 0, (11, 101), later);
+    exchange(&boot, &core, moved, (11, 101), later);
+    exchange(&boot, &core, a, (10, 100), later);
+    exchange(&boot, &core, b, (20, 200), later);
+    let wire = encode(&client(0, 0), &data(101, 3));
+    assert!(
+        boot.forward_static_client(&core, a, &wire, &mut [0; 1500], later, |_| {
+            panic!("old address acquired new route")
+        })
+        .is_err()
+    );
+    assert!(core.sessions.lookup(11, later).is_none());
+}
