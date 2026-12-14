@@ -90,7 +90,12 @@ fn fixed_mvp_rejects_incomplete_arguments_and_unbounded_duration() {
     for args in [
         vec!["--experimental-fixed"],
         vec!["--experimental-fixed", "127.0.0.1:1234", "127.0.0.1:0", "0"],
-        vec!["--experimental-fixed", "127.0.0.1:1234", "127.0.0.1:0", "3601"],
+        vec![
+            "--experimental-fixed",
+            "127.0.0.1:1234",
+            "127.0.0.1:0",
+            "3601",
+        ],
     ] {
         let output = binary().args(args).output().expect("run binary");
         assert_eq!(output.status.code(), Some(1));

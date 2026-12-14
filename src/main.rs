@@ -6,7 +6,10 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
-    if first.as_deref().is_some_and(|arg| arg == "--experimental-fixed") {
+    if first
+        .as_deref()
+        .is_some_and(|arg| arg == "--experimental-fixed")
+    {
         return awg_proxy_rust::runtime::mvp::command(args);
     }
     if first.as_deref().is_some_and(|arg| arg == "--version") && args.next().is_none() {

@@ -47,7 +47,9 @@ fn snapshot() -> Result<BTreeMap<String, String>, Failure> {
         if !ALLOWED.contains(&name.as_str()) {
             return Err("unsupported AWG environment field");
         }
-        let value = value.into_string().map_err(|_| "invalid environment value")?;
+        let value = value
+            .into_string()
+            .map_err(|_| "invalid environment value")?;
         if value.len() > 1024 {
             return Err("environment value too large");
         }
