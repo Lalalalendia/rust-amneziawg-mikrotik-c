@@ -47,7 +47,9 @@ fn response_binding_is_published_only_after_complete_send() {
         assert!(matches!(result, Err(ControlSendError::Io(error)) if error.kind() == kind));
         assert!(server.capture_ingress(ticket, now).is_none());
     }
-    let short = send(&mut server, &response, target, now, |_, wire| Ok(wire.len() - 1));
+    let short = send(&mut server, &response, target, now, |_, wire| {
+        Ok(wire.len() - 1)
+    });
     assert!(
         matches!(short, Err(ControlSendError::Io(error)) if error.kind() == ErrorKind::WriteZero)
     );
@@ -84,10 +86,16 @@ fn initiation_collision_is_rejected_before_sender_is_called() {
         )))
     ));
     let init = handshake(1, 500, 0, 2);
-    let token = send(&mut server, &init, Target::Initiate(0), now, |actual, bytes| {
-        assert!(actual == a);
-        Ok(bytes.len())
-    })
+    let token = send(
+        &mut server,
+        &init,
+        Target::Initiate(0),
+        now,
+        |actual, bytes| {
+            assert!(actual == a);
+            Ok(bytes.len())
+        },
+    )
     .unwrap()
     .unwrap();
     let conflict = handshake(1, 500, 0, 3);
@@ -104,9 +112,13 @@ fn initiation_collision_is_rejected_before_sender_is_called() {
 
     let response = handshake(2, 100, 20, 3);
     assert!(matches!(
-        send(&mut server, &response, Target::Session(second), now, |_, _| {
-            panic!("response collision must not send")
-        }),
+        send(
+            &mut server,
+            &response,
+            Target::Session(second),
+            now,
+            |_, _| { panic!("response collision must not send") }
+        ),
         Err(ControlSendError::Rejected(ServerError::Session(
             SessionError::Capacity
         )))
@@ -145,9 +157,11 @@ fn failed_initiation_replacement_preserves_old_pending_and_deadline() {
     assert!(duplicate == token);
     let deadline = now + Duration::from_secs(15);
     assert!(server.capture_pending(0, 500, deadline).is_none());
-    let replacement = send(&mut server, &next, target, deadline, |_, wire| Ok(wire.len()))
-        .unwrap()
-        .unwrap();
+    let replacement = send(&mut server, &next, target, deadline, |_, wire| {
+        Ok(wire.len())
+    })
+    .unwrap()
+    .unwrap();
     assert!(replacement != token);
     assert!(server.capture_pending(0, 501, deadline) == Some(replacement));
 }

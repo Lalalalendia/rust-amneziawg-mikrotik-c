@@ -353,14 +353,18 @@ impl Live {
         };
         if !matches!(message.header(), NativeHeader::Transport { .. }) {
             let front = &self.front;
-            let result =
-                self.core
-                    .send_control(message, target, &mut self.output[..], now, |route, wire| {
-                        if !route.address.ip().is_loopback() {
-                            return Err(ErrorKind::InvalidData.into());
-                        }
-                        front.send_to(wire, route.address)
-                    });
+            let result = self.core.send_control(
+                message,
+                target,
+                &mut self.output[..],
+                now,
+                |route, wire| {
+                    if !route.address.ip().is_loopback() {
+                        return Err(ErrorKind::InvalidData.into());
+                    }
+                    front.send_to(wire, route.address)
+                },
+            );
             return match result {
                 Ok(token) => Ok(NativeStep::Forwarded(token)),
                 Err(ControlSendError::Rejected(error)) => Ok(NativeStep::Rejected(error)),
