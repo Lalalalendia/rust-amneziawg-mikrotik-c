@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/workflows/native-static-pair.yml'
       - 'tools/native_static_pair.py'
+      - 'tools/native_static_move.py'
       - 'tools/native_endpoint_probe.py'
       - 'tools/native_endpoint_relay.py'
       - 'tools/original_native_server.py'
@@ -37,7 +38,7 @@ jobs:
           make -C reference build CC=musl-gcc VERSION=299ed4f8 BUILD_DIR="$PWD/reference-build"
           rustup toolchain install 1.100.1 --profile minimal
           cargo +1.100.1 build --release --locked --example native_static_server
-          python3 -m py_compile tools/native_static_pair.py
+          python3 -m py_compile tools/native_static_pair.py tools/native_static_move.py
       - name: Matched isolated kernel WireGuard acceptance
         run: |
           set -euo pipefail
@@ -66,6 +67,15 @@ jobs:
             --rust target/release/examples/native_static_server \
             --extended --rekey --output results/native-static-rekey-pair.json
           test -s results/native-static-rekey-pair.json
+      - name: Matched port-change recovery and isolation
+        run: |
+          set -euo pipefail
+          sudo -n python3 -u tools/native_static_move.py \
+            --reference reference-build/awg-proxy \
+            --reference-tree reference \
+            --rust target/release/examples/native_static_server \
+            --output results/native-static-move-pair.json
+          test -s results/native-static-move-pair.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: native-static-pair

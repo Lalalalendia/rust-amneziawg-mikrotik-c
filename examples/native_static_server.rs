@@ -1,6 +1,6 @@
 //! Isolated native WireGuard fixture, NOT the production awg-proxy.
 //! Only the exact documentation-range addresses and ports of this lab
-//! are admitted. No public bind, roaming, rekey or trusted session API.
+//! are admitted. No public bind or trusted session API.
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
 use std::net::{SocketAddr, UdpSocket};
@@ -19,6 +19,7 @@ use zeroize::{Zeroize, Zeroizing};
 const FRONT: &str = "192.0.2.1:31820";
 const NATIVE: &str = "127.0.0.1:51820";
 const CLIENTS: [&str; 2] = ["192.0.2.2:31821", "198.51.100.2:31821"];
+const MOVED_CLIENT: &str = "192.0.2.2:31822";
 const MAX_FRAME: usize = 1500;
 
 fn core() -> ServerCore {
@@ -57,12 +58,15 @@ struct Fixture {
     front: UdpSocket,
     native: UdpSocket,
     clients: [SocketAddr; 2],
+    moved_client: Option<SocketAddr>,
 }
 
 impl Fixture {
-    fn new(leased: bool) -> Self {
+    fn new(leased: bool, rehandshake: bool) -> Self {
         let core = core();
-        let bootstrap = if leased {
+        let bootstrap = if rehandshake {
+            Bootstrap::with_rehandshake_leases(&core)
+        } else if leased {
             Bootstrap::with_static_leases(&core)
         } else {
             Bootstrap::new(&core)
@@ -79,6 +83,7 @@ impl Fixture {
             front,
             native,
             clients: CLIENTS.map(|address| address.parse().unwrap()),
+            moved_client: rehandshake.then(|| MOVED_CLIENT.parse().unwrap()),
         }
     }
 
@@ -89,7 +94,7 @@ impl Fixture {
         output: &mut [u8],
         now: Instant,
     ) -> Result<(), BootstrapError> {
-        if !self.clients.contains(&source) {
+        if !self.clients.contains(&source) && self.moved_client != Some(source) {
             return Ok(());
         }
         // Identity framing is fixed in this fixture, not a general AWG
@@ -188,7 +193,8 @@ fn handle(result: Result<(), BootstrapError>) -> io::Result<()> {
 
 fn main() -> io::Result<()> {
     let leased = std::env::var_os("AWG_TEST_STATIC_LEASE").is_some();
-    let mut fixture = Fixture::new(leased);
+    let rehandshake = leased && std::env::var_os("AWG_TEST_REHANDSHAKE_LEASE").is_some();
+    let mut fixture = Fixture::new(leased, rehandshake);
     let mut input = Zeroizing::new([0; MAX_FRAME + 1]);
     let mut output = Zeroizing::new([0; MAX_FRAME]);
     let start = Instant::now();

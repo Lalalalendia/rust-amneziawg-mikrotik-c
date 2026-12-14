@@ -76,6 +76,15 @@ impl Bootstrap {
         Ok(owner)
     }
 
+    /// Experimental recovery through a newly correlated native handshake.
+    /// Existing routes are immutable and keep their original deadlines.
+    /// No transport-based address learning or authenticated approval.
+    pub fn with_rehandshake_leases(core: &ServerCore) -> Result<Self, BootstrapError> {
+        let mut owner = Self::new(core)?;
+        owner.leases = Some(RouteLeases::with_rehandshake()?);
+        Ok(owner)
+    }
+
     fn lease_hint(
         &self,
         core: &ServerCore,
