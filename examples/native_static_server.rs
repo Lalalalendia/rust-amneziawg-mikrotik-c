@@ -192,7 +192,14 @@ fn main() -> io::Result<()> {
     let mut input = Zeroizing::new([0; MAX_FRAME + 1]);
     let mut output = Zeroizing::new([0; MAX_FRAME]);
     let start = Instant::now();
-    let duration = Duration::from_secs(if leased { 35 } else { 14 });
+    let rekey = leased && std::env::var_os("AWG_TEST_STATIC_REKEY").is_some();
+    let duration = Duration::from_secs(if rekey {
+        240
+    } else if leased {
+        35
+    } else {
+        14
+    });
     while start.elapsed() < duration {
         if !fixture.poll(&mut input[..], &mut output[..])? {
             std::thread::sleep(Duration::from_micros(100));
