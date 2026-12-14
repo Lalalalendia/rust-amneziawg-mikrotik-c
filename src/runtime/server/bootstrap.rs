@@ -133,7 +133,15 @@ impl Bootstrap {
         let candidate = self.provisional.resolve(token, receiver, now)?;
         let peer = core.codecs.intended_peer(native)?;
         self.provisional
-            .check_reply(token, receiver, Reply { peer, server: sender }, now)
+            .check_reply(
+                token,
+                receiver,
+                Reply {
+                    peer,
+                    server: sender,
+                },
+                now,
+            )
             .ok()?;
         Some(ResponseHint {
             route: Route {

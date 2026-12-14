@@ -65,32 +65,56 @@ fn failed_send_wrong_type_recipient_and_stale_token_are_not_correlated() {
     let short = bootstrap.forward_initiation(&server, a, &wire, &mut output, now, |bytes| {
         Ok(bytes.len() - 1)
     });
-    assert!(matches!(short, Err(BootstrapError::Io(error)) if error.kind() == ErrorKind::WriteZero));
+    assert!(
+        matches!(short, Err(BootstrapError::Io(error)) if error.kind() == ErrorKind::WriteZero)
+    );
     assert!(bootstrap.capture_response(&response, now).is_none());
     let token = bootstrap
         .forward_initiation(&server, a, &wire, &mut output, now, |bytes| Ok(bytes.len()))
         .unwrap();
     let unknown = handshake(2, 100, 10, 9);
     let unknown = NativeMessage::parse(&unknown, 1500).unwrap();
-    assert!(bootstrap.correlate_response(&server, token, &unknown, now).is_none());
+    assert!(
+        bootstrap
+            .correlate_response(&server, token, &unknown, now)
+            .is_none()
+    );
     let unrelated = handshake(2, 100, 11, 2);
     let unrelated = NativeMessage::parse(&unrelated, 1500).unwrap();
-    assert!(bootstrap.correlate_response(&server, token, &unrelated, now).is_none());
+    assert!(
+        bootstrap
+            .correlate_response(&server, token, &unrelated, now)
+            .is_none()
+    );
     let transport = data(10, 1);
     let transport = NativeMessage::parse(&transport, 1500).unwrap();
     assert!(bootstrap.capture_response(&transport, now).is_none());
-    assert!(bootstrap.correlate_response(&server, token, &transport, now).is_none());
+    assert!(
+        bootstrap
+            .correlate_response(&server, token, &transport, now)
+            .is_none()
+    );
 
     let deadline = now + Duration::from_secs(15);
     assert_eq!(bootstrap.expire(deadline), 1);
-    assert!(bootstrap.correlate_response(&server, token, &response, deadline).is_none());
+    assert!(
+        bootstrap
+            .correlate_response(&server, token, &response, deadline)
+            .is_none()
+    );
     let current = bootstrap
-        .forward_initiation(&server, a, &wire, &mut output, deadline, |bytes| Ok(bytes.len()))
+        .forward_initiation(&server, a, &wire, &mut output, deadline, |bytes| {
+            Ok(bytes.len())
+        })
         .unwrap();
     assert!(token != current);
     let established = admit(&mut server, 10, route(0, 0, "127.0.0.1:101"), deadline);
     establish(&mut server, established, 0, 10, 100, deadline);
-    assert!(bootstrap.correlate_response(&server, current, &response, deadline).is_none());
+    assert!(
+        bootstrap
+            .correlate_response(&server, current, &response, deadline)
+            .is_none()
+    );
     let rejected = bootstrap.forward_initiation(&server, a, &wire, &mut output, deadline, |_| {
         panic!("live client index must not be forwarded as provisional")
     });

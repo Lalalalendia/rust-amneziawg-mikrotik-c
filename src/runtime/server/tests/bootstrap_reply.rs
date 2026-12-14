@@ -57,7 +57,9 @@ fn response_is_published_only_after_complete_send_and_never_admits_session() {
     let short = bootstrap.forward_response(&server, token, &native, &mut output, now, |_, wire| {
         Ok(wire.len() - 1)
     });
-    assert!(matches!(short, Err(BootstrapError::Io(error)) if error.kind() == ErrorKind::WriteZero));
+    assert!(
+        matches!(short, Err(BootstrapError::Io(error)) if error.kind() == ErrorKind::WriteZero)
+    );
     assert!(bootstrap.sent_response(&server, token, 10, now).is_none());
     let hint = bootstrap
         .forward_response(&server, token, &native, &mut output, now, |address, wire| {
