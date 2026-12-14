@@ -192,7 +192,8 @@ def wrong_marker_control(native, cpus):
         start = time.monotonic_ns() + 500_000_000
         try:
             rx = spawn(native, "receive", receiver, sender.getsockname(), 4,
-                       64, 10, 10, start, cpus[2], marker=MARKERS[1])
+                       64, 10, 10, start, cpus[2], marker=MARKERS[1],
+                       stderr=subprocess.PIPE)
             children.append(rx)
             tx = spawn(native, "send", sender, receiver.getsockname(), 4,
                        64, 10, 10, start, cpus[0], marker=MARKERS[0])
@@ -200,9 +201,10 @@ def wrong_marker_control(native, cpus):
             _, sent = read_result(tx, 10, 3)
             if not any(sent):
                 raise ValueError("wrong-marker control had no accepted sends")
-            output, _ = rx.communicate(timeout=6)
-            if rx.returncode != 1 or output:
-                raise ValueError("native receiver did not reject wrong marker")
+            output, diagnostic = rx.communicate(timeout=6)
+            if (rx.returncode != 1 or output
+                    or diagnostic.strip() != b"native UDP probe: payload corruption"):
+                raise ValueError(f"unexpected wrong-marker outcome: {diagnostic!r}")
         finally:
             for child in children:
                 if child.poll() is None:
