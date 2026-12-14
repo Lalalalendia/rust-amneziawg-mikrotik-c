@@ -1,0 +1,70 @@
+name: Packet flow duplex pilot
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/packet-flow-duplex.yml'
+      - 'tools/packet_flow_duplex.py'
+      - 'tools/duplex_accounting.py'
+      - 'tools/test_duplex_accounting.py'
+      - 'tools/native_udp_driver.py'
+      - 'tests/reference/native_udp_load.c'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  duplex:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Lalalalendia/amneziawg-mikrotik-c
+          ref: 299ed4f8fea83c85a96f3096c50a36eda74a0e95
+          path: reference
+          persist-credentials: false
+      - name: Install pinned toolchain and build
+        run: |
+          set -euo pipefail
+          mkdir results
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends musl-tools
+          rustup toolchain install 1.100.1 --profile minimal --target x86_64-unknown-linux-musl
+          test "$(git -C reference rev-parse HEAD)" = 299ed4f8fea83c85a96f3096c50a36eda74a0e95
+          git -C reference rev-parse HEAD > results/reference
+          make -C reference build CC=musl-gcc VERSION=299ed4f8 BUILD_DIR="$PWD/results"
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo +1.100.1 build --release --locked --target x86_64-unknown-linux-musl --example loopback_owner
+          musl-gcc -static -O2 -Wall -Wextra -Werror -std=c11 tests/reference/native_udp_load.c -o /tmp/native_udp_load
+          uname -smr > results/host
+          lscpu >> results/host
+          rustc +1.100.1 -Vv >> results/host
+          musl-gcc --version >> results/host
+          python3 tools/packet_flow_topology.py --snapshot > results/cpu-before.json
+      - name: Accounting and original native control
+        run: |
+          python3 -m unittest discover -s tools -p 'test_duplex_accounting.py' -v
+          python3 tools/native_udp_driver.py /tmp/native_udp_load
+      - name: Concurrent directional offers
+        run: |
+          set -euo pipefail
+          trap 'cat results/driver' EXIT
+          python3 -u tools/packet_flow_duplex.py --native /tmp/native_udp_load \
+            --reference results/awg-proxy \
+            --rust target/x86_64-unknown-linux-musl/release/examples/loopback_owner \
+            --output results/duplex.json > results/raw.jsonl 2>results/driver
+          test -s results/duplex.json
+      - name: Record final guest observations
+        if: always()
+        run: |
+          mkdir -p results
+          python3 tools/packet_flow_topology.py --snapshot > results/cpu-after.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: packet-flow-duplex
+          path: |
+            results/*
+            !results/awg-proxy
+          retention-days: 30

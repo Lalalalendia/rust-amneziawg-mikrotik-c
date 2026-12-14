@@ -82,11 +82,12 @@ static void output(const uint8_t *bitmap, size_t planned) {
 }
 
 static void send_load(int fd, struct sockaddr_in peer, uint32_t word, size_t size,
-                      uint64_t planned, uint64_t rate, uint64_t start, uint8_t *seen) {
+                      uint64_t planned, uint64_t rate, uint64_t start, uint8_t *seen,
+                      unsigned marker) {
     uint8_t storage[CAP];
     size_t padding = wire_padding(word);
     uint8_t *data = storage + padding;
-    memset(data, 0x59, size);
+    memset(data, (int)marker, size);
     put_le(data, word, 4);
     put_le(data + 4, 1, 4);
     uint64_t attempted = 0, next = 0, end = start + planned * NS / rate;
@@ -131,7 +132,8 @@ static void send_load(int fd, struct sockaddr_in peer, uint32_t word, size_t siz
 }
 
 static void receive_load(int fd, struct sockaddr_in peer, uint32_t word, size_t size,
-                         uint64_t planned, uint64_t rate, uint64_t start, uint8_t *seen) {
+                         uint64_t planned, uint64_t rate, uint64_t start, uint8_t *seen,
+                         unsigned marker) {
     uint8_t data[BATCH][CAP], expected[CAP];
     size_t padding = wire_padding(word);
     struct sockaddr_in sources[BATCH];
@@ -139,7 +141,7 @@ static void receive_load(int fd, struct sockaddr_in peer, uint32_t word, size_t 
     struct mmsghdr messages[BATCH];
     uint64_t end = start + planned * NS / rate;
     uint64_t tail = 0, cpu = now(CLOCK_PROCESS_CPUTIME_ID);
-    memset(expected, 0x59, sizeof(expected));
+    memset(expected, (int)marker, sizeof(expected));
     for (unsigned i = 0; i < BATCH; ++i) {
         vectors[i].iov_base = data[i];
         vectors[i].iov_len = CAP;
@@ -199,7 +201,9 @@ int main(int argc, char **argv) {
         return 0;
     }
 #endif
-    require(argc == 9, "mode fd peer_port word bytes planned rate start_ns");
+    require(argc == 9 || argc == 10, "mode fd peer_port word bytes planned rate start_ns [marker]");
+    uint64_t marker = argc == 10 ? number(argv[9]) : 0x59;
+    require(marker <= UINT8_MAX, "payload marker bounds");
     uint64_t fd_arg = number(argv[2]), port = number(argv[3]), word = number(argv[4]);
     uint64_t size = number(argv[5]), planned = number(argv[6]), rate = number(argv[7]);
     uint64_t start = number(argv[8]), current = now(CLOCK_MONOTONIC);
@@ -223,9 +227,9 @@ int main(int argc, char **argv) {
     uint8_t *seen = calloc((size_t)planned, 1);
     require(seen != NULL, "bitmap allocation");
     if (!strcmp(argv[1], "send"))
-        send_load(fd, peer, (uint32_t)word, (size_t)size, planned, rate, start, seen);
+        send_load(fd, peer, (uint32_t)word, (size_t)size, planned, rate, start, seen, (unsigned)marker);
     else if (!strcmp(argv[1], "receive"))
-        receive_load(fd, peer, (uint32_t)word, (size_t)size, planned, rate, start, seen);
+        receive_load(fd, peer, (uint32_t)word, (size_t)size, planned, rate, start, seen, (unsigned)marker);
     else require(0, "unknown mode");
     free(seen);
     return 0;

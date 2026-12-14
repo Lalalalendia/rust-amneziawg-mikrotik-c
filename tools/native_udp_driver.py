@@ -11,14 +11,19 @@ import time
 NS = 1_000_000_000
 
 
-def spawn(binary, mode, sock, peer, word, size, planned, rate, start, cpu):
+def spawn(binary, mode, sock, peer, word, size, planned, rate, start, cpu,
+          marker=None, stderr=None):
     if peer[0] != "127.0.0.1":
         raise ValueError("native driver only accepts localhost")
     cmd = ["taskset", "-c", str(cpu), str(binary.resolve()), mode,
            str(sock.fileno()), str(peer[1]), str(word), str(size),
            str(planned), str(rate), str(start)]
+    if marker is not None:
+        if not isinstance(marker, int) or not 0 <= marker <= 255:
+            raise ValueError("invalid native payload marker")
+        cmd.append(str(marker))
     return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            pass_fds=(sock.fileno(),))
+                            stderr=stderr, pass_fds=(sock.fileno(),))
 
 
 def read_result(process, planned, fields):
