@@ -9,6 +9,7 @@ pub mod delivery;
 mod handshake;
 pub mod ingress;
 pub mod provisional;
+pub(crate) mod route_leases;
 
 const CAPACITY: usize = 4096;
 const PROBES: usize = 4;
