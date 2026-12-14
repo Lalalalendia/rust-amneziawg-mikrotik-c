@@ -84,6 +84,17 @@ struct Pending {
     sent_at: Instant,
 }
 
+struct AdmissionChange {
+    ticket: Ticket,
+    entry: Entry,
+}
+
+enum IngressChange {
+    Initiation(AdmissionChange),
+    Response(AdmissionChange),
+    Cookie(Ticket, PendingToken),
+}
+
 struct BindingChange {
     slot: usize,
     target: usize,
@@ -214,14 +225,12 @@ impl Sessions {
         }
     }
 
-    /// Register a confirmed handshake. A live index cannot change owners.
-    /// A peer moving to a new address retires only that peer's older bindings.
-    pub fn admit(
-        &mut self,
+    fn plan_admission(
+        &self,
         client: u32,
         route: Route,
         now: Instant,
-    ) -> Result<Ticket, SessionError> {
+    ) -> Result<AdmissionChange, SessionError> {
         if route.profile >= 4 || !valid(route.address) {
             return Err(SessionError::Invalid);
         }
@@ -238,31 +247,57 @@ impl Sessions {
         {
             return Err(SessionError::Stale);
         }
-        let generation = self.generation()?;
+        let generation = self
+            .generation
+            .checked_add(1)
+            .ok_or(SessionError::GenerationExhausted)?;
+        let retained = old.filter(|entry| entry.route.address == route.address);
+        Ok(AdmissionChange {
+            ticket: Ticket {
+                owner: self.owner,
+                slot,
+                generation,
+            },
+            entry: Entry {
+                client,
+                route,
+                generation,
+                touched: now,
+                server: retained.and_then(|entry| entry.server),
+                binding_revision: retained.map_or(0, |entry| entry.binding_revision),
+                last_counter: retained.and_then(|entry| entry.last_counter),
+            },
+        })
+    }
+
+    fn publish_admission(&mut self, change: AdmissionChange) -> Ticket {
+        let AdmissionChange { ticket, entry } = change;
+        self.generation = ticket.generation;
         for i in 0..CAPACITY {
-            if self.slots[i]
-                .is_some_and(|e| e.route.peer == route.peer && e.route.address != route.address)
-            {
+            if self.slots[i].is_some_and(|old| {
+                old.route.peer == entry.route.peer && old.route.address != entry.route.address
+            }) {
                 self.remove(i);
             }
         }
-        if old.is_none() {
-            self.remove(slot);
+        self.remove(ticket.slot);
+        self.slots[ticket.slot] = Some(entry);
+        if let Some(server) = entry.server {
+            self.reverse[index(server)] = Some(ticket.slot);
         }
-        self.slots[slot] = Some(Entry {
-            client,
-            route,
-            generation,
-            touched: now,
-            server: self.slots[slot].and_then(|e| e.server),
-            binding_revision: self.slots[slot].map_or(0, |e| e.binding_revision),
-            last_counter: self.slots[slot].and_then(|e| e.last_counter),
-        });
-        Ok(Ticket {
-            owner: self.owner,
-            slot,
-            generation,
-        })
+        ticket
+    }
+
+    /// Register a confirmed handshake. A live index cannot change owners.
+    /// A peer moving to a new address retires only that peer's older bindings.
+    pub fn admit(
+        &mut self,
+        client: u32,
+        route: Route,
+        now: Instant,
+    ) -> Result<Ticket, SessionError> {
+        let change = self.plan_admission(client, route, now)?;
+        Ok(self.publish_admission(change))
     }
 
     pub fn lookup(&self, client: u32, now: Instant) -> Option<Ticket> {

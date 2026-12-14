@@ -8,6 +8,7 @@ use crate::session::{Route, SessionError, Ticket};
 mod control;
 mod fixtures;
 mod handshakes;
+mod ingress_control;
 mod queues;
 mod udp;
 use fixtures::{TTL, client, core, data, encode, handshake};
