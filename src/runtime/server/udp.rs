@@ -207,6 +207,28 @@ fn transient(error: &io::Error) -> bool {
     )
 }
 
+fn send_native_control(
+    core: &mut ServerCore,
+    front: &UdpSocket,
+    message: NativeMessage<'_>,
+    target: Target,
+    output: &mut [u8],
+    now: Instant,
+) -> Result<NativeStep, UdpError> {
+    let result = core.send_control(message, target, output, now, |route, wire| {
+        if !route.address.ip().is_loopback() {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        front.send_to(wire, route.address)
+    });
+    match result {
+        Ok(token) => Ok(NativeStep::Forwarded(token)),
+        Err(ControlSendError::Rejected(error)) => Ok(NativeStep::Rejected(error)),
+        Err(ControlSendError::Io(error)) if transient(&error) => Ok(NativeStep::Dropped),
+        Err(ControlSendError::Io(error)) => Err(error.into()),
+    }
+}
+
 fn admitted(outcome: Receive) -> Result<(), UdpError> {
     match outcome {
         Receive::Queued(_) => Ok(()),
@@ -370,27 +392,14 @@ impl Live {
             return Ok(NativeStep::Dropped);
         };
         if !matches!(message.header(), NativeHeader::Transport { .. }) {
-            let front = &self.front;
-            let result = self.core.send_control(
+            return send_native_control(
+                &mut self.core,
+                &self.front,
                 message,
                 target,
                 &mut self.output[..],
                 now,
-                |route, wire| {
-                    if !route.address.ip().is_loopback() {
-                        return Err(ErrorKind::InvalidData.into());
-                    }
-                    front.send_to(wire, route.address)
-                },
             );
-            return match result {
-                Ok(token) => Ok(NativeStep::Forwarded(token)),
-                Err(ControlSendError::Rejected(error)) => Ok(NativeStep::Rejected(error)),
-                Err(ControlSendError::Io(error)) if transient(&error) => {
-                    Ok(NativeStep::Dropped)
-                }
-                Err(ControlSendError::Io(error)) => Err(error.into()),
-            };
         }
         let prepared =
             match self
