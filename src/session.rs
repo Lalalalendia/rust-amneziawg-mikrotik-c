@@ -167,6 +167,10 @@ impl Sessions {
         })
     }
 
+    pub(crate) const fn owner_id(&self) -> usize {
+        self.owner
+    }
+
     fn generation(&mut self) -> Result<u64, SessionError> {
         self.generation = self
             .generation

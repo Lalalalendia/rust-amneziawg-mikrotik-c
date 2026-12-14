@@ -40,6 +40,16 @@ impl Sessions {
         self.reverse[index(server)].is_some_and(|slot| self.active(slot, now).is_some())
     }
 
+    /// A provisional reply must not appropriate a live reverse slot or
+    /// an outstanding native-server handshake's sender index.
+    pub(crate) fn native_index_busy(&self, server: u32, now: Instant) -> bool {
+        self.reverse_busy(server, now)
+            || self.pending.iter().flatten().any(|entry| {
+                index(entry.server) == index(server)
+                    && now.saturating_duration_since(entry.sent_at) < WAIT
+            })
+    }
+
     pub(super) fn plan_pending(
         &self,
         delivery: &Delivery<'_>,

@@ -18,7 +18,7 @@ fn candidate(profile: u8, port: u16) -> Candidate {
 fn bootstrap_correlates_two_unknown_routes_without_granting_session_approval() {
     let now = Instant::now();
     let server = core();
-    let mut bootstrap = Bootstrap::new().unwrap();
+    let mut bootstrap = Bootstrap::new(&server).unwrap();
     let mut output = [0; 1500];
     for (peer, profile, client_index, server_index, port) in
         [(0, 1, 10, 100, 101), (1, 0, 20, 200, 202)]
@@ -50,7 +50,7 @@ fn bootstrap_correlates_two_unknown_routes_without_granting_session_approval() {
 fn failed_send_wrong_type_recipient_and_stale_token_are_not_correlated() {
     let now = Instant::now();
     let mut server = core();
-    let mut bootstrap = Bootstrap::new().unwrap();
+    let mut bootstrap = Bootstrap::new(&server).unwrap();
     let mut output = [0; 1500];
     let a = candidate(0, 101);
     let init = handshake(1, 10, 0, 1);
