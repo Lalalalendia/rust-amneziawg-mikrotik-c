@@ -407,12 +407,7 @@ fn server_response_rejects_wrong_source_indices_and_expired_pending() {
         address: "127.0.0.1:3030".parse().unwrap(),
         ..a
     };
-    for (source, sender, receiver) in [
-        (moved, 11, 500),
-        (b, 11, 500),
-        (a, 20, 500),
-        (a, 11, 501),
-    ] {
+    for (source, sender, receiver) in [(moved, 11, 500), (b, 11, 500), (a, 20, 500), (a, 11, 501)] {
         let wire = encode(
             &client(source.profile, source.profile),
             &handshake(2, sender, receiver, 1),
