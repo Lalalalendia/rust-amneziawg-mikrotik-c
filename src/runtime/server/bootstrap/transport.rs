@@ -1,11 +1,12 @@
 //! Experimental static provisional transport. No learning, promotion,
-//! rekey, roaming, expiry extension or independently authorized session.
+//! roaming, expiry extension or independently authorized session.
+//! Opt-in leases allow independent same-address rekey routes.
 
 use std::io;
 use std::net::SocketAddr;
 use std::time::Instant;
 
-use super::{Bootstrap, BootstrapError, full_send};
+use super::{Bootstrap, BootstrapError, ResponseHint, full_send};
 use crate::protocol::native::{NativeHeader, NativeMessage};
 use crate::protocol::wire::FrameError;
 use crate::runtime::server::ServerCore;
@@ -13,6 +14,32 @@ use crate::session::SessionError;
 use crate::session::provisional::Candidate;
 
 impl Bootstrap {
+    fn static_client_hint(
+        &self,
+        core: &ServerCore,
+        receiver: u32,
+        now: Instant,
+    ) -> Option<ResponseHint> {
+        if let Some(table) = self.leases.as_ref() {
+            return self.lease_hint(core, table.by_server(receiver, now)?, now);
+        }
+        let (token, client) = self.provisional.capture_server(receiver, now)?;
+        self.sent_response(core, token, client, now)
+    }
+
+    fn static_native_hint(
+        &self,
+        core: &ServerCore,
+        receiver: u32,
+        now: Instant,
+    ) -> Option<ResponseHint> {
+        if let Some(table) = self.leases.as_ref() {
+            return self.lease_hint(core, table.by_client(receiver, now)?, now);
+        }
+        let token = self.provisional.capture(receiver, now)?;
+        self.sent_response(core, token, receiver, now)
+    }
+
     /// Forward only on the exact address/profile whose provisional native
     /// response has already been sent. This is a fixed, short-lived
     /// routing hint: only native WireGuard can authenticate this payload.
@@ -33,12 +60,8 @@ impl Bootstrap {
         let NativeHeader::Transport { receiver, .. } = native.header() else {
             return Err(SessionError::Invalid.into());
         };
-        let (token, client) = self
-            .provisional
-            .capture_server(receiver, now)
-            .ok_or(SessionError::Stale)?;
         let hint = self
-            .sent_response(core, token, client, now)
+            .static_client_hint(core, receiver, now)
             .ok_or(SessionError::Stale)?;
         if candidate.address != hint.route.address || candidate.profile != hint.route.profile {
             return Err(SessionError::Ownership.into());
@@ -61,12 +84,8 @@ impl Bootstrap {
         let NativeHeader::Transport { receiver, .. } = native.header() else {
             return Err(SessionError::Invalid.into());
         };
-        let token = self
-            .provisional
-            .capture(receiver, now)
-            .ok_or(SessionError::Stale)?;
         let hint = self
-            .sent_response(core, token, receiver, now)
+            .static_native_hint(core, receiver, now)
             .ok_or(SessionError::Stale)?;
         let converted = core
             .convert(hint.route, native.as_bytes(), output, 1500)

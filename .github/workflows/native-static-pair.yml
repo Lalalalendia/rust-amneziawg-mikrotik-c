@@ -48,9 +48,18 @@ jobs:
             --rust target/release/examples/native_static_server \
             --output results/native-static-pair.json
           test -s results/native-static-pair.json
+      - name: Matched exchange after the provisional deadline
+        run: |
+          set -euo pipefail
+          sudo -n python3 -u tools/native_static_pair.py \
+            --reference reference-build/awg-proxy \
+            --reference-tree reference \
+            --rust target/release/examples/native_static_server \
+            --extended --output results/native-static-lease-pair.json
+          test -s results/native-static-lease-pair.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: native-static-pair
-          path: results/native-static-pair.json
+          path: results/native-static*-pair.json
           if-no-files-found: error
           retention-days: 30

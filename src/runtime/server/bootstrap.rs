@@ -11,6 +11,7 @@ use crate::protocol::native::{NativeHeader, NativeMessage};
 use crate::protocol::wire::FrameError;
 use crate::session::provisional::{Candidate, Provisional, Reply, Token};
 use crate::session::{Route, SessionError};
+use crate::session::route_leases::{RouteLease, RouteLeases};
 
 #[derive(Debug)]
 pub enum BootstrapError {
@@ -45,6 +46,7 @@ mod transport;
 pub struct Bootstrap {
     owner: usize,
     provisional: Provisional,
+    leases: Option<RouteLeases>,
 }
 
 fn full_send(count: usize, length: usize) -> Result<(), BootstrapError> {
@@ -61,6 +63,35 @@ impl Bootstrap {
         Ok(Self {
             owner: core.sessions.owner_id(),
             provisional: Provisional::new()?,
+            leases: None,
+        })
+    }
+
+    /// Opt in to a fixed 180-second compatibility route lifetime, separate
+    /// from the 15-second initiation deadline. The default experiment stays
+    /// unchanged. Native WireGuard still verifies all cryptographic traffic.
+    pub fn with_static_leases(core: &ServerCore) -> Result<Self, BootstrapError> {
+        let mut owner = Self::new(core)?;
+        owner.leases = Some(RouteLeases::new()?);
+        Ok(owner)
+    }
+
+    fn lease_hint(
+        &self,
+        core: &ServerCore,
+        entry: RouteLease,
+        now: Instant,
+    ) -> Option<ResponseHint> {
+        self.check_owner(core).ok()?;
+        if core.sessions.lookup(entry.client, now).is_some()
+            || core.sessions.native_index_busy(entry.server, now)
+        {
+            return None;
+        }
+        Some(ResponseHint {
+            route: entry.route,
+            client_index: entry.client,
+            server_index: entry.server,
         })
     }
 
@@ -92,6 +123,15 @@ impl Bootstrap {
         };
         if core.sessions.lookup(sender, now).is_some() {
             return Err(SessionError::Ownership.into());
+        }
+        if let Some(lease) = self
+            .leases
+            .as_ref()
+            .and_then(|table| table.occupied_client(sender, now))
+        {
+            if self.provisional.capture(sender, now) != Some(lease.token) {
+                return Err(SessionError::Ownership.into());
+            }
         }
         let reservation = self.provisional.reserve(candidate, &native, now)?;
         let bytes = native.as_bytes();
@@ -181,10 +221,26 @@ impl Bootstrap {
         let reservation = self
             .provisional
             .reserve_reply(token, hint.client_index, reply, now)?;
+        let lease = self
+            .leases
+            .as_mut()
+            .map(|table| {
+                table.reserve(
+                    token,
+                    hint.client_index,
+                    hint.server_index,
+                    hint.route,
+                    now,
+                )
+            })
+            .transpose()?;
         let wire = &output[..converted.length];
         let count = send(hint.route.address, wire).map_err(BootstrapError::Io)?;
         full_send(count, wire.len())?;
         reservation.commit();
+        if let Some(lease) = lease {
+            lease.commit();
+        }
         Ok(hint)
     }
 
@@ -255,7 +311,9 @@ impl Bootstrap {
         )
     }
 
+    /// Count all retired records in this owner (candidate plus lease).
     pub fn expire(&mut self, now: Instant) -> usize {
         self.provisional.expire(now)
+            + self.leases.as_mut().map_or(0, |table| table.expire(now))
     }
 }

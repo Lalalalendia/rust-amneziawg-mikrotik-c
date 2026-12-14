@@ -6,6 +6,7 @@ use crate::session::delivery::Target;
 use crate::session::{Route, SessionError, Ticket};
 
 mod bootstrap;
+mod bootstrap_leases;
 mod bootstrap_reply;
 mod bootstrap_static;
 mod control;

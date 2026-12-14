@@ -60,9 +60,14 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new() -> Self {
+    fn new(leased: bool) -> Self {
         let core = core();
-        let bootstrap = Bootstrap::new(&core).unwrap();
+        let bootstrap = if leased {
+            Bootstrap::with_static_leases(&core)
+        } else {
+            Bootstrap::new(&core)
+        }
+        .unwrap();
         let front = UdpSocket::bind(FRONT).unwrap();
         let native = UdpSocket::bind("127.0.0.1:0").unwrap();
         native.connect(NATIVE).unwrap();
@@ -182,11 +187,13 @@ fn handle(result: Result<(), BootstrapError>) -> io::Result<()> {
 }
 
 fn main() -> io::Result<()> {
-    let mut fixture = Fixture::new();
+    let leased = std::env::var_os("AWG_TEST_STATIC_LEASE").is_some();
+    let mut fixture = Fixture::new(leased);
     let mut input = Zeroizing::new([0; MAX_FRAME + 1]);
     let mut output = Zeroizing::new([0; MAX_FRAME]);
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(14) {
+    let duration = Duration::from_secs(if leased { 35 } else { 14 });
+    while start.elapsed() < duration {
         if !fixture.poll(&mut input[..], &mut output[..])? {
             std::thread::sleep(Duration::from_micros(100));
         }
