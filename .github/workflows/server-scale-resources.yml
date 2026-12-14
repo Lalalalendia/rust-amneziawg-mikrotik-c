@@ -1,0 +1,38 @@
+name: Server paced resource probe
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/server-scale-resources.yml'
+      - 'tools/server_scale_resources.py'
+      - 'tools/test_server_scale_resources.py'
+      - 'src/runtime/server/**'
+      - 'src/runtime/server.rs'
+      - 'src/runtime/server_queue.rs'
+      - 'src/session/**'
+      - 'src/session.rs'
+      - 'src/transport/**'
+      - 'src/transport.rs'
+      - 'src/protocol/wire/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  paced:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: python3 -m unittest discover -s tools -p 'test_server_scale_resources.py' -v
+      - name: Isolated release fixture samples
+        run: python3 -u tools/server_scale_resources.py --output results/server-scale.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: server-paced-resource-probe
+          path: results/server-scale.json
+          if-no-files-found: error
+          retention-days: 30
