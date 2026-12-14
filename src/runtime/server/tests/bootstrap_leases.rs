@@ -203,3 +203,133 @@ fn fresh_handshake_at_new_port_keeps_old_and_other_peer_routes_immutable() {
     );
     assert!(core.sessions.lookup(11, later).is_none());
 }
+
+#[test]
+fn server_initiation_targets_exact_peer_and_keeps_absolute_pending_deadline() {
+    let now = Instant::now();
+    let core = core();
+    let mut boot = Bootstrap::with_server_initiation_leases(&core).unwrap();
+    let a = source(0);
+    let b = source(1);
+    let first = open(&mut boot, &core, a, 10, now);
+    reply(&mut boot, &core, first, 0, (10, 100), now);
+    let second = open(&mut boot, &core, b, 20, now);
+    reply(&mut boot, &core, second, 1, (20, 200), now);
+
+    let bytes = handshake(1, 500, 0, 2);
+    let message = NativeMessage::parse(&bytes, 1500).unwrap();
+    let send_a = |address, wire: &[u8]| {
+        assert_eq!(address, a.address);
+        let mut decoded = [0; 1500];
+        let result = client(0, 0).decode(wire, &mut decoded).unwrap();
+        assert_eq!(&decoded[..result.length], bytes);
+        Ok(wire.len())
+    };
+    let token = boot
+        .forward_server_initiation(&core, &message, &mut [0; 1500], now, send_a)
+        .unwrap();
+    let later = now + Duration::from_secs(14);
+    let repeated = boot
+        .forward_server_initiation(&core, &message, &mut [0; 1500], later, send_a)
+        .unwrap();
+    assert!(repeated == token);
+
+    let other = handshake(1, 500, 0, 3);
+    let message = NativeMessage::parse(&other, 1500).unwrap();
+    assert!(
+        boot.forward_server_initiation(&core, &message, &mut [0; 1500], later, |_, _| {
+            panic!("pending native index reused for another peer")
+        })
+        .is_err()
+    );
+    let deadline = now + Duration::from_secs(15);
+    let fresh = boot
+        .forward_server_initiation(
+            &core,
+            &message,
+            &mut [0; 1500],
+            deadline,
+            |address, wire| {
+                assert_eq!(address, b.address);
+                Ok(wire.len())
+            },
+        )
+        .unwrap();
+    assert!(fresh != token);
+    exchange(&boot, &core, a, (10, 100), deadline);
+    exchange(&boot, &core, b, (20, 200), deadline);
+}
+
+#[test]
+fn server_initiation_rejects_unknown_ambiguous_and_occupied_routes() {
+    let now = Instant::now();
+    let core = core();
+    let mut boot = Bootstrap::with_server_initiation_leases(&core).unwrap();
+    let a = source(0);
+    let first = open(&mut boot, &core, a, 10, now);
+    reply(&mut boot, &core, first, 0, (10, 100), now);
+    for (index, peer) in [(500, 9), (501, 3), (100, 2)] {
+        let bytes = handshake(1, index, 0, peer);
+        let message = NativeMessage::parse(&bytes, 1500).unwrap();
+        assert!(
+            boot.forward_server_initiation(&core, &message, &mut [0; 1500], now, |_, _| {
+                panic!("unknown peer or busy native index")
+            })
+            .is_err()
+        );
+    }
+
+    let moved = Candidate {
+        address: "127.0.0.1:3030".parse().unwrap(),
+        ..a
+    };
+    let later = now + Duration::from_secs(16);
+    let fresh = open(&mut boot, &core, moved, 11, later);
+    reply(&mut boot, &core, fresh, 0, (11, 101), later);
+    let bytes = handshake(1, 500, 0, 2);
+    let message = NativeMessage::parse(&bytes, 1500).unwrap();
+    assert!(
+        boot.forward_server_initiation(&core, &message, &mut [0; 1500], later, |_, _| {
+            panic!("ambiguous live source")
+        })
+        .is_err()
+    );
+    let deadline = now + Duration::from_secs(180);
+    boot.forward_server_initiation(
+        &core,
+        &message,
+        &mut [0; 1500],
+        deadline,
+        |address, wire| {
+            assert_eq!(address, moved.address);
+            Ok(wire.len())
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn failed_server_initiation_send_never_reserves_native_index() {
+    let now = Instant::now();
+    let core = core();
+    let mut boot = Bootstrap::with_server_initiation_leases(&core).unwrap();
+    let first = open(&mut boot, &core, source(0), 10, now);
+    reply(&mut boot, &core, first, 0, (10, 100), now);
+    let second = open(&mut boot, &core, source(1), 20, now);
+    reply(&mut boot, &core, second, 1, (20, 200), now);
+    let bytes = handshake(1, 500, 0, 2);
+    let message = NativeMessage::parse(&bytes, 1500).unwrap();
+    assert!(
+        boot.forward_server_initiation(&core, &message, &mut [0; 1500], now, |_, wire| {
+            Ok(wire.len() - 1)
+        })
+        .is_err()
+    );
+    let bytes = handshake(1, 500, 0, 3);
+    let message = NativeMessage::parse(&bytes, 1500).unwrap();
+    boot.forward_server_initiation(&core, &message, &mut [0; 1500], now, |address, wire| {
+        assert_eq!(address, source(1).address);
+        Ok(wire.len())
+    })
+    .unwrap();
+}

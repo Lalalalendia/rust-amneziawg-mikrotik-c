@@ -100,10 +100,33 @@ impl RouteLeases {
         entry.current(now).then_some(entry)
     }
 
-    pub(crate) fn by_server(&self, server: u32, now: Instant) -> Option<RouteLease> {
+    pub(crate) fn occupied_server(&self, server: u32, now: Instant) -> Option<RouteLease> {
         let slot = self.reverse[index(server)]?;
         let entry = self.occupied(slot, now)?;
-        (entry.server == server && entry.current(now)).then_some(entry)
+        (entry.server == server).then_some(entry)
+    }
+
+    pub(crate) fn by_server(&self, server: u32, now: Instant) -> Option<RouteLease> {
+        let entry = self.occupied_server(server, now)?;
+        entry.current(now).then_some(entry)
+    }
+
+    /// Rare handshake path only. Multiple active addresses or profiles
+    /// are ambiguous; never guess which provisional source is current.
+    pub(crate) fn unique_peer_route(&self, peer: u8, now: Instant) -> Option<RouteLease> {
+        let mut selected: Option<RouteLease> = None;
+        for entry in self.slots.iter().flatten().copied() {
+            if entry.route.peer != peer || !entry.occupied(now) {
+                continue;
+            }
+            if !entry.current(now) || selected.is_some_and(|old| old.route != entry.route) {
+                return None;
+            }
+            if selected.is_none_or(|old| old.opened_at < entry.opened_at) {
+                selected = Some(entry);
+            }
+        }
+        selected
     }
 
     fn remove(&mut self, slot: usize) {

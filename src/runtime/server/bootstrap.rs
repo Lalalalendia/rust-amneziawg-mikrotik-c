@@ -41,12 +41,14 @@ pub struct ResponseHint {
     pub server_index: u32,
 }
 
+mod server_initiation;
 mod transport;
 
 pub struct Bootstrap {
     owner: usize,
     provisional: Provisional,
     leases: Option<RouteLeases>,
+    server_pending: Option<Provisional>,
 }
 
 fn full_send(count: usize, length: usize) -> Result<(), BootstrapError> {
@@ -64,6 +66,7 @@ impl Bootstrap {
             owner: core.sessions.owner_id(),
             provisional: Provisional::new()?,
             leases: None,
+            server_pending: None,
         })
     }
 
@@ -178,6 +181,10 @@ impl Bootstrap {
         if sender == 0
             || core.sessions.lookup(receiver, now).is_some()
             || core.sessions.native_index_busy(sender, now)
+            || self
+                .server_pending
+                .as_ref()
+                .is_some_and(|pending| pending.capture(sender, now).is_some())
         {
             return None;
         }
@@ -316,6 +323,11 @@ impl Bootstrap {
 
     /// Count all retired records in this owner (candidate plus lease).
     pub fn expire(&mut self, now: Instant) -> usize {
-        self.provisional.expire(now) + self.leases.as_mut().map_or(0, |table| table.expire(now))
+        self.provisional.expire(now)
+            + self.leases.as_mut().map_or(0, |table| table.expire(now))
+            + self
+                .server_pending
+                .as_mut()
+                .map_or(0, |table| table.expire(now))
     }
 }
