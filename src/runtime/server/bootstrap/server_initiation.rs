@@ -1,5 +1,5 @@
-//! First half of the native-initiated handshake experiment.
-//! No external response is admitted and no new working route is published.
+//! Native-initiated handshake routing and pending correlation.
+//! Sending initiation alone never publishes a working route.
 
 use std::io;
 use std::net::SocketAddr;

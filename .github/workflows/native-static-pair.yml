@@ -6,6 +6,7 @@ on:
       - 'tools/native_static_pair.py'
       - 'tools/native_static_move.py'
       - 'tools/native_static_auto_move.py'
+      - 'tools/native_server_initiation_pair.py'
       - 'tools/native_endpoint_probe.py'
       - 'tools/native_endpoint_relay.py'
       - 'tools/original_native_server.py'
@@ -40,7 +41,7 @@ jobs:
           make -C reference build CC=musl-gcc VERSION=299ed4f8 BUILD_DIR="$PWD/reference-build"
           rustup toolchain install 1.100.1 --profile minimal
           cargo +1.100.1 build --release --locked --example native_static_server
-          python3 -m py_compile tools/native_static_pair.py tools/native_static_move.py tools/native_static_auto_move.py
+          python3 -m py_compile tools/native_static_pair.py tools/native_static_move.py tools/native_static_auto_move.py tools/native_server_initiation_pair.py
       - name: Matched isolated kernel WireGuard acceptance
         run: |
           set -euo pipefail
@@ -98,6 +99,17 @@ jobs:
             --rust target/release/examples/native_static_server \
             --ip-move --output results/native-static-auto-ip-pair.json
           test -s results/native-static-auto-ip-pair.json
+      - name: Matched native-initiated handshake and bidirectional exchange
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          sudo -n python3 -u tools/native_server_initiation_pair.py \
+            --reference reference-build/awg-proxy \
+            --reference-tree reference \
+            --rust target/release/examples/native_static_server \
+            --output results/native-static-server-init-pair.json
+          test -s results/native-static-server-init-pair.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:

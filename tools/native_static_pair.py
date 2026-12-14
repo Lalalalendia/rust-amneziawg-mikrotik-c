@@ -17,7 +17,8 @@ FRONT = f"{FRONTS[0][0]}:{FRONTS[0][1]}"
 
 
 @contextmanager
-def owner(lab, binary, leased=False, rekey=False, rehandshake=False, ip_move=False):
+def owner(lab, binary, leased=False, rekey=False, rehandshake=False, ip_move=False,
+          server_init=False):
     values = config(lab)
     values["AWG_LISTEN"] = FRONT
     if leased:
@@ -28,6 +29,8 @@ def owner(lab, binary, leased=False, rekey=False, rehandshake=False, ip_move=Fal
         values["AWG_TEST_REHANDSHAKE_LEASE"] = "1"
     if leased and rehandshake and ip_move:
         values["AWG_TEST_IP_MOVE"] = "1"
+    if leased and server_init:
+        values["AWG_TEST_SERVER_INIT"] = "1"
     process = subprocess.Popen(
         ["ip", "netns", "exec", lab.names[0], str(binary)],
         env=values, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

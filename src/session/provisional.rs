@@ -237,6 +237,21 @@ impl Provisional {
         Some(self.entry(token, client, now)?.candidate)
     }
 
+    /// A native-initiated entry is usable only before its first completed
+    /// response. Retain the occupied record until its original deadline.
+    pub(crate) fn unanswered_known(
+        &self,
+        token: Token,
+        server: u32,
+        now: Instant,
+    ) -> Option<(Candidate, u8)> {
+        let entry = self.entry(token, server, now)?;
+        if entry.reply.is_some() {
+            return None;
+        }
+        Some((entry.candidate, entry.expected_peer?))
+    }
+
     fn entry(&self, token: Token, client: u32, now: Instant) -> Option<&Entry> {
         if token.owner != self.owner {
             return None;

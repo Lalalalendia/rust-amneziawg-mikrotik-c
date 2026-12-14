@@ -333,3 +333,105 @@ fn failed_server_initiation_send_never_reserves_native_index() {
     })
     .unwrap();
 }
+
+#[test]
+fn server_response_publishes_only_after_full_send_and_never_promotes() {
+    let now = Instant::now();
+    let core = core();
+    let mut boot = Bootstrap::with_server_initiation_leases(&core).unwrap();
+    let a = source(0);
+    let b = source(1);
+    let first = open(&mut boot, &core, a, 10, now);
+    reply(&mut boot, &core, first, 0, (10, 100), now);
+    let second = open(&mut boot, &core, b, 20, now);
+    reply(&mut boot, &core, second, 1, (20, 200), now);
+    let bytes = handshake(1, 500, 0, 2);
+    let message = NativeMessage::parse(&bytes, 1500).unwrap();
+    boot.forward_server_initiation(&core, &message, &mut [0; 1500], now, |_, wire| {
+        Ok(wire.len())
+    })
+    .unwrap();
+    let response = handshake(2, 11, 500, 1);
+    let wire = encode(&client(0, 0), &response);
+    assert!(
+        boot.forward_server_response(&core, a, &wire, &mut [0; 1500], now, |bytes| {
+            Ok(bytes.len() - 1)
+        })
+        .is_err()
+    );
+    let data = data(11, 1);
+    let native = NativeMessage::parse(&data, 1500).unwrap();
+    assert!(
+        boot.forward_static_native(&core, &native, &mut [0; 1500], now, |_, _| {
+            panic!("short response published a lease")
+        })
+        .is_err()
+    );
+    let hint = boot
+        .forward_server_response(&core, a, &wire, &mut [0; 1500], now, |bytes| {
+            assert_eq!(bytes, response);
+            Ok(bytes.len())
+        })
+        .unwrap();
+    assert_eq!((hint.client_index, hint.server_index), (11, 500));
+    assert!(
+        boot.forward_server_response(&core, a, &wire, &mut [0; 1500], now, |_| {
+            panic!("response reused consumed pending record")
+        })
+        .is_err()
+    );
+    exchange(&boot, &core, a, (10, 100), now);
+    exchange(&boot, &core, a, (11, 500), now);
+    exchange(&boot, &core, b, (20, 200), now);
+    assert!(core.sessions.lookup(11, now).is_none());
+}
+
+#[test]
+fn server_response_rejects_wrong_source_indices_and_expired_pending() {
+    let now = Instant::now();
+    let core = core();
+    let mut boot = Bootstrap::with_server_initiation_leases(&core).unwrap();
+    let a = source(0);
+    let b = source(1);
+    let first = open(&mut boot, &core, a, 10, now);
+    reply(&mut boot, &core, first, 0, (10, 100), now);
+    let second = open(&mut boot, &core, b, 20, now);
+    reply(&mut boot, &core, second, 1, (20, 200), now);
+    let bytes = handshake(1, 500, 0, 2);
+    let message = NativeMessage::parse(&bytes, 1500).unwrap();
+    boot.forward_server_initiation(&core, &message, &mut [0; 1500], now, |_, wire| {
+        Ok(wire.len())
+    })
+    .unwrap();
+    let moved = Candidate {
+        address: "127.0.0.1:3030".parse().unwrap(),
+        ..a
+    };
+    for (source, sender, receiver) in [
+        (moved, 11, 500),
+        (b, 11, 500),
+        (a, 20, 500),
+        (a, 11, 501),
+    ] {
+        let wire = encode(
+            &client(source.profile, source.profile),
+            &handshake(2, sender, receiver, 1),
+        );
+        assert!(
+            boot.forward_server_response(&core, source, &wire, &mut [0; 1500], now, |_| {
+                panic!("conflicting response reached native")
+            })
+            .is_err()
+        );
+    }
+    let wire = encode(&client(0, 0), &handshake(2, 11, 500, 1));
+    let deadline = now + Duration::from_secs(15);
+    assert!(
+        boot.forward_server_response(&core, a, &wire, &mut [0; 1500], deadline, |_| {
+            panic!("expired response reached native")
+        })
+        .is_err()
+    );
+    exchange(&boot, &core, a, (10, 100), deadline);
+    exchange(&boot, &core, b, (20, 200), deadline);
+}
