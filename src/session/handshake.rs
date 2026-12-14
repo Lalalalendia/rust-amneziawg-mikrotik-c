@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use super::delivery::Delivery;
 use super::{
-    AdmissionChange, IngressChange, Pending, PendingPlan, PendingToken, Route, SessionError, Sessions,
-    index,
+    AdmissionChange, IngressChange, Pending, PendingPlan, PendingToken, Route, SessionError,
+    Sessions, index,
 };
 use crate::protocol::native::NativeHeader;
 
@@ -164,11 +164,9 @@ impl Sessions {
             return Err(SessionError::Ownership);
         }
         match header {
-            NativeHeader::Response { sender, receiver } if receiver == pending.server => {
-                Ok(IngressChange::Response(
-                    self.plan_response(sender, pending, source, now)?,
-                ))
-            }
+            NativeHeader::Response { sender, receiver } if receiver == pending.server => Ok(
+                IngressChange::Response(self.plan_response(sender, pending, source, now)?),
+            ),
             NativeHeader::Cookie { receiver } if receiver == pending.server => {
                 // A cookie is not a completed handshake and changes no
                 // session or deadline. Revalidate the pending token on send.

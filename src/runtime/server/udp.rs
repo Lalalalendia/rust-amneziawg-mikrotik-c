@@ -329,14 +329,11 @@ impl Live {
             address,
         };
         let native = &self.native;
-        let result = self.core.receive_for_send(
-            source,
-            wire,
-            &mut self.output[..],
-            now,
-            approve,
-            |bytes| native.send(bytes).map(|()| bytes.len()),
-        );
+        let result =
+            self.core
+                .receive_for_send(source, wire, &mut self.output[..], now, approve, |bytes| {
+                    native.send(bytes).map(|()| bytes.len())
+                });
         let plan = match result {
             Ok(ClientReceive::Transport(plan)) => plan,
             Ok(ClientReceive::Control(ticket)) => return Ok(ClientStep::Forwarded(ticket)),
