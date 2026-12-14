@@ -83,7 +83,8 @@ impl RouteLeases {
 
     pub(crate) fn occupied_client(&self, client: u32, now: Instant) -> Option<RouteLease> {
         let slot = self.probe(client, now).ok()?;
-        self.occupied(slot, now).filter(|entry| entry.client == client)
+        self.occupied(slot, now)
+            .filter(|entry| entry.client == client)
     }
 
     pub(crate) fn by_client(&self, client: u32, now: Instant) -> Option<RouteLease> {

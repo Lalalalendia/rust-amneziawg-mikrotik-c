@@ -38,7 +38,10 @@ fn reverse_collision_and_dropped_reservation_never_replace_live_entry() {
     let mut table = RouteLeases::new().unwrap();
     let first = token(now);
     let second = token(now);
-    table.reserve(first, 1, 100, route(0), now).unwrap().commit();
+    table
+        .reserve(first, 1, 100, route(0), now)
+        .unwrap()
+        .commit();
     assert_eq!(
         table.reserve(second, 2, 4196, route(1), now).err(),
         Some(SessionError::Capacity)

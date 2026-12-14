@@ -10,8 +10,8 @@ use super::{ServerCore, ServerError};
 use crate::protocol::native::{NativeHeader, NativeMessage};
 use crate::protocol::wire::FrameError;
 use crate::session::provisional::{Candidate, Provisional, Reply, Token};
-use crate::session::{Route, SessionError};
 use crate::session::route_leases::{RouteLease, RouteLeases};
+use crate::session::{Route, SessionError};
 
 #[derive(Debug)]
 pub enum BootstrapError {
@@ -225,13 +225,7 @@ impl Bootstrap {
             .leases
             .as_mut()
             .map(|table| {
-                table.reserve(
-                    token,
-                    hint.client_index,
-                    hint.server_index,
-                    hint.route,
-                    now,
-                )
+                table.reserve(token, hint.client_index, hint.server_index, hint.route, now)
             })
             .transpose()?;
         let wire = &output[..converted.length];
@@ -313,7 +307,6 @@ impl Bootstrap {
 
     /// Count all retired records in this owner (candidate plus lease).
     pub fn expire(&mut self, now: Instant) -> usize {
-        self.provisional.expire(now)
-            + self.leases.as_mut().map_or(0, |table| table.expire(now))
+        self.provisional.expire(now) + self.leases.as_mut().map_or(0, |table| table.expire(now))
     }
 }
