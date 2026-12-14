@@ -211,7 +211,9 @@ fn run(count: usize) {
         max_age: Duration::from_secs(1),
     };
     let mut lab = Lab::with_server_values(Some(limits), true, &scale_values(count));
-    let peers: Vec<_> = (0..count).map(|index| Peer::open(&mut lab, index)).collect();
+    let peers: Vec<_> = (0..count)
+        .map(|index| Peer::open(&mut lab, index))
+        .collect();
     assert_eq!(peers.len(), count);
     assert_eq!(lab.server.socket_count(), 3);
     for counter in 1..=ROUNDS {

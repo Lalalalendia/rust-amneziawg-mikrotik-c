@@ -185,7 +185,13 @@ impl Lab {
         }
     }
 
-    pub(super) fn admit(&mut self, socket: &UdpSocket, peer: u8, profile: u8, index: u32) -> Ticket {
+    pub(super) fn admit(
+        &mut self,
+        socket: &UdpSocket,
+        peer: u8,
+        profile: u8,
+        index: u32,
+    ) -> Ticket {
         let native = handshake(1, index, 0, 1);
         socket
             .send_to(
