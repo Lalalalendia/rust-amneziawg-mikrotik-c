@@ -8,7 +8,7 @@ use std::io::{self, ErrorKind};
 use std::time::{Duration, Instant};
 
 use crate::config::profile_set::ProfileSet;
-use crate::protocol::native::NativeMessage;
+use crate::protocol::native::{NativeHeader, NativeMessage};
 use crate::protocol::wire::{Conversion, FrameError, ServerCodecs};
 use crate::session::delivery::{Delivery, Target as DeliveryTarget};
 use crate::session::ingress::{Binding, Ingress, Target as IngressTarget};
@@ -50,6 +50,11 @@ pub enum ClientApproval {
     Initiation,
     Transport(Binding),
     Handshake(PendingToken),
+}
+
+pub(super) enum ClientReceive<'a> {
+    Transport(Ingress<'a>),
+    Control(Ticket),
 }
 
 /// The approved native bytes and encoded output stay borrowed for the
@@ -102,6 +107,17 @@ impl ServerCore {
         now: Instant,
         approve: impl FnOnce(&NativeMessage<'_>, Route) -> Option<ClientApproval>,
     ) -> Result<Ingress<'a>, ServerError> {
+        let (message, target) = self.decode_approved(source, wire, output, approve)?;
+        Ok(self.sessions.plan_approved_ingress(message, target, now)?)
+    }
+
+    fn decode_approved<'a>(
+        &self,
+        source: Route,
+        wire: &[u8],
+        output: &'a mut [u8],
+        approve: impl FnOnce(&NativeMessage<'_>, Route) -> Option<ClientApproval>,
+    ) -> Result<(NativeMessage<'a>, IngressTarget), ServerError> {
         self.validate_route(source)?;
         let converted = self.codecs.decode(source.profile, wire, output)?;
         let message = NativeMessage::parse(&output[..converted.length], 1500)
@@ -111,7 +127,41 @@ impl ServerCore {
             ClientApproval::Transport(binding) => IngressTarget::Transport { binding, source },
             ClientApproval::Handshake(pending) => IngressTarget::Handshake { pending, source },
         };
-        Ok(self.sessions.plan_approved_ingress(message, target, now)?)
+        Ok((message, target))
+    }
+
+    /// Transport retains its independently approved observation semantics.
+    /// For control, all validation precedes a synchronous send under an
+    /// exclusive table borrow. Only a full send publishes the new state.
+    pub(super) fn receive_for_send<'a>(
+        &mut self,
+        source: Route,
+        wire: &[u8],
+        output: &'a mut [u8],
+        now: Instant,
+        approve: impl FnOnce(&NativeMessage<'_>, Route) -> Option<ClientApproval>,
+        send: impl FnOnce(&[u8]) -> io::Result<usize>,
+    ) -> Result<ClientReceive<'a>, ControlSendError> {
+        let (message, target) = self
+            .decode_approved(source, wire, output, approve)
+            .map_err(ControlSendError::Rejected)?;
+        if matches!(message.header(), NativeHeader::Transport { .. }) {
+            let plan = self
+                .sessions
+                .plan_approved_ingress(message, target, now)
+                .map_err(|error| ControlSendError::Rejected(error.into()))?;
+            return Ok(ClientReceive::Transport(plan));
+        }
+        let transaction = self
+            .sessions
+            .prepare_control_ingress(message.header(), target, now)
+            .map_err(|error| ControlSendError::Rejected(error.into()))?;
+        let native = message.as_bytes();
+        let count = send(native).map_err(ControlSendError::Io)?;
+        if count != native.len() {
+            return Err(ControlSendError::Io(ErrorKind::WriteZero.into()));
+        }
+        Ok(ClientReceive::Control(transaction.commit()))
     }
 
     pub fn resolve_ingress(&self, plan: &Ingress<'_>, now: Instant) -> Option<Route> {

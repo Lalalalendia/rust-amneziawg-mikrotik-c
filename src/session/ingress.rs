@@ -3,7 +3,10 @@
 
 use std::time::Instant;
 
-use super::{PendingToken, Route, SessionError, Sessions, Ticket, TransportStamp, index, valid};
+use super::{
+    AdmissionChange, IngressChange, PendingToken, Route, SessionError, Sessions, Ticket,
+    TransportStamp, index, valid,
+};
 use crate::protocol::native::{NativeHeader, NativeMessage};
 
 /// Snapshot an exact established reverse binding. The trusted caller must
@@ -57,7 +60,63 @@ impl Ingress<'_> {
     }
 }
 
+/// Exclusive control receive plan. Dropping it leaves the live routes,
+/// counters and pending handshake untouched.
+pub(crate) struct ControlIngress<'a> {
+    owner: &'a mut Sessions,
+    change: IngressChange,
+}
+
+impl ControlIngress<'_> {
+    pub(crate) fn commit(self) -> Ticket {
+        self.owner.publish_control_ingress(self.change).0
+    }
+}
+
 impl Sessions {
+    pub(crate) fn prepare_control_ingress(
+        &mut self,
+        header: NativeHeader,
+        target: Target,
+        now: Instant,
+    ) -> Result<ControlIngress<'_>, SessionError> {
+        let change = self.plan_control_ingress(header, target, now)?;
+        Ok(ControlIngress {
+            owner: self,
+            change,
+        })
+    }
+
+    fn plan_control_ingress(
+        &self,
+        header: NativeHeader,
+        target: Target,
+        now: Instant,
+    ) -> Result<IngressChange, SessionError> {
+        match (header, target) {
+            (NativeHeader::Initiation { sender }, Target::Initiation(route)) => Ok(
+                IngressChange::Initiation(self.plan_initiation(sender, route, now)?),
+            ),
+            (header, Target::Handshake { pending, source }) => {
+                self.plan_pending_ingress(header, pending, source, now)
+            }
+            _ => Err(SessionError::Invalid),
+        }
+    }
+
+    fn publish_control_ingress(&mut self, change: IngressChange) -> (Ticket, Option<PendingToken>) {
+        match change {
+            IngressChange::Initiation(change) => (self.publish_admission(change), None),
+            IngressChange::Response(change) => {
+                let peer = change.entry.route.peer;
+                let ticket = self.publish_admission(change);
+                self.pending[usize::from(peer)] = None;
+                (ticket, None)
+            }
+            IngressChange::Cookie(ticket, token) => (ticket, Some(token)),
+        }
+    }
+
     pub fn capture_ingress(&self, ticket: Ticket, now: Instant) -> Option<Binding> {
         let entry = self.current_entry(ticket, now).ok()?;
         let server = entry.server?;
@@ -71,12 +130,12 @@ impl Sessions {
         })
     }
 
-    fn admit_initiation(
-        &mut self,
+    fn plan_initiation(
+        &self,
         sender: u32,
         route: Route,
         now: Instant,
-    ) -> Result<Ticket, SessionError> {
+    ) -> Result<AdmissionChange, SessionError> {
         if sender == 0 {
             return Err(SessionError::Invalid);
         }
@@ -91,7 +150,7 @@ impl Sessions {
                 return Err(SessionError::Stale);
             }
         }
-        self.admit(sender, route, now)
+        self.plan_admission(sender, route, now)
     }
 
     fn admit_transport(
@@ -143,9 +202,6 @@ impl Sessions {
         now: Instant,
     ) -> Result<Ingress<'a>, SessionError> {
         let (ticket, pending) = match (native.header(), target) {
-            (NativeHeader::Initiation { sender }, Target::Initiation(route)) => {
-                (self.admit_initiation(sender, route, now)?, None)
-            }
             (
                 NativeHeader::Transport { receiver, counter },
                 Target::Transport { binding, source },
@@ -153,10 +209,10 @@ impl Sessions {
                 self.admit_transport(binding, source, receiver, counter, now)?,
                 None,
             ),
-            (header, Target::Handshake { pending, source }) => {
-                self.admit_pending(header, pending, source, now)?
+            (header, target) => {
+                let change = self.plan_control_ingress(header, target, now)?;
+                self.publish_control_ingress(change)
             }
-            _ => return Err(SessionError::Invalid),
         };
         let entry = self.current_entry(ticket, now)?;
         Ok(Ingress {

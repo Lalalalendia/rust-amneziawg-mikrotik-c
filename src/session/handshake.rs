@@ -4,7 +4,10 @@
 use std::time::{Duration, Instant};
 
 use super::delivery::Delivery;
-use super::{Pending, PendingPlan, PendingToken, Route, SessionError, Sessions, Ticket, index};
+use super::{
+    AdmissionChange, IngressChange, Pending, PendingPlan, PendingToken, Route, SessionError, Sessions,
+    index,
+};
 use crate::protocol::native::NativeHeader;
 
 const WAIT: Duration = Duration::from_secs(15);
@@ -121,13 +124,13 @@ impl Sessions {
         Some(pending.token)
     }
 
-    fn bind_response(
-        &mut self,
+    fn plan_response(
+        &self,
         sender: u32,
         pending: Pending,
         source: Route,
         now: Instant,
-    ) -> Result<Ticket, SessionError> {
+    ) -> Result<AdmissionChange, SessionError> {
         if sender == 0 {
             return Err(SessionError::Invalid);
         }
@@ -140,19 +143,21 @@ impl Sessions {
         if self.reverse_busy(pending.server, now) {
             return Err(SessionError::Capacity);
         }
-        let ticket = self.admit(sender, source, now)?;
-        self.bind_server(ticket, pending.server, now)?;
-        self.pending[usize::from(source.peer)] = None;
-        Ok(ticket)
+        let mut change = self.plan_admission(sender, source, now)?;
+        // The prechecked slot is fresh. Publish the binding with the new
+        // entry, rather than performing a second fallible mutation.
+        change.entry.server = Some(pending.server);
+        change.entry.binding_revision = 1;
+        Ok(change)
     }
 
-    pub(super) fn admit_pending(
-        &mut self,
+    pub(super) fn plan_pending_ingress(
+        &self,
         header: NativeHeader,
         token: PendingToken,
         source: Route,
         now: Instant,
-    ) -> Result<(Ticket, Option<PendingToken>), SessionError> {
+    ) -> Result<IngressChange, SessionError> {
         let pending = self.pending_current(token, now)?;
         let entry = self.current_entry(pending.ticket, now)?;
         if entry.route != source {
@@ -160,13 +165,14 @@ impl Sessions {
         }
         match header {
             NativeHeader::Response { sender, receiver } if receiver == pending.server => {
-                let ticket = self.bind_response(sender, pending, source, now)?;
-                Ok((ticket, None))
+                Ok(IngressChange::Response(
+                    self.plan_response(sender, pending, source, now)?,
+                ))
             }
             NativeHeader::Cookie { receiver } if receiver == pending.server => {
                 // A cookie is not a completed handshake and changes no
                 // session or deadline. Revalidate the pending token on send.
-                Ok((pending.ticket, Some(token)))
+                Ok(IngressChange::Cookie(pending.ticket, token))
             }
             NativeHeader::Response { .. } | NativeHeader::Cookie { .. } => {
                 Err(SessionError::Ownership)

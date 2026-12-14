@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use zeroize::{Zeroize, Zeroizing};
 
-use super::{ClientApproval, ControlSendError, ServerCore, ServerError};
+use super::{ClientApproval, ClientReceive, ControlSendError, ServerCore, ServerError};
 use crate::config::profile_set::ProfileSet;
 use crate::protocol::native::{NativeHeader, NativeMessage};
 use crate::runtime::server_queue::{Destination, PayloadQueue};
@@ -200,6 +200,13 @@ impl LoopbackServer {
     }
 }
 
+fn transient(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::WouldBlock | ErrorKind::Interrupted | ErrorKind::TimedOut
+    )
+}
+
 fn admitted(outcome: Receive) -> Result<(), UdpError> {
     match outcome {
         Receive::Queued(_) => Ok(()),
@@ -299,12 +306,23 @@ impl Live {
             profile,
             address,
         };
-        let plan = match self
-            .core
-            .receive(source, wire, &mut self.output[..], now, approve)
-        {
-            Ok(plan) => plan,
-            Err(error) => return Ok(ClientStep::Rejected(error)),
+        let native = &self.native;
+        let result = self.core.receive_for_send(
+            source,
+            wire,
+            &mut self.output[..],
+            now,
+            approve,
+            |bytes| native.send(bytes).map(|()| bytes.len()),
+        );
+        let plan = match result {
+            Ok(ClientReceive::Transport(plan)) => plan,
+            Ok(ClientReceive::Control(ticket)) => return Ok(ClientStep::Forwarded(ticket)),
+            Err(ControlSendError::Rejected(error)) => return Ok(ClientStep::Rejected(error)),
+            Err(ControlSendError::Io(error)) if transient(&error) => {
+                return Ok(ClientStep::Dropped);
+            }
+            Err(ControlSendError::Io(error)) => return Err(error.into()),
         };
         if self.core.resolve_ingress(&plan, now) != Some(source) {
             return Err(UdpError::Core(ServerError::Declined));
@@ -368,12 +386,7 @@ impl Live {
             return match result {
                 Ok(token) => Ok(NativeStep::Forwarded(token)),
                 Err(ControlSendError::Rejected(error)) => Ok(NativeStep::Rejected(error)),
-                Err(ControlSendError::Io(error))
-                    if matches!(
-                        error.kind(),
-                        ErrorKind::WouldBlock | ErrorKind::Interrupted | ErrorKind::TimedOut
-                    ) =>
-                {
+                Err(ControlSendError::Io(error)) if transient(&error) => {
                     Ok(NativeStep::Dropped)
                 }
                 Err(ControlSendError::Io(error)) => Err(error.into()),
