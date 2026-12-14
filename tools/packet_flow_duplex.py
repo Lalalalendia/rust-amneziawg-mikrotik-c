@@ -57,11 +57,18 @@ def route(backend, binary, client, server, cpu, size):
 
 
 def assert_empty(sock):
+    # Python's timeout-mode recvfrom can perform a readiness wait even
+    # when MSG_DONTWAIT is supplied. Inspect only after child exit.
+    timeout = sock.gettimeout()
+    sock.setblocking(False)
     try:
-        sock.recvfrom(1501, socket.MSG_DONTWAIT)
-    except BlockingIOError:
-        return
-    raise ValueError("unexpected datagram after measurement")
+        try:
+            sock.recvfrom(1501)
+        except BlockingIOError:
+            return
+        raise ValueError("unexpected datagram after measurement")
+    finally:
+        sock.settimeout(timeout)
 
 
 def launch(binary, flow, size, duration, start, cpus, children):
@@ -178,6 +185,32 @@ def measure(native, backend, binary, cpus, size, rates, duration=DURATION):
             }
 
 
+def wrong_marker_control(native, cpus):
+    """The actual native receiver must reject a different stream's payload."""
+    children = []
+    with closing(peer()) as sender, closing(peer()) as receiver:
+        start = time.monotonic_ns() + 500_000_000
+        try:
+            rx = spawn(native, "receive", receiver, sender.getsockname(), 4,
+                       64, 10, 10, start, cpus[2], marker=MARKERS[1])
+            children.append(rx)
+            tx = spawn(native, "send", sender, receiver.getsockname(), 4,
+                       64, 10, 10, start, cpus[0], marker=MARKERS[0])
+            children.append(tx)
+            _, sent = read_result(tx, 10, 3)
+            if not any(sent):
+                raise ValueError("wrong-marker control had no accepted sends")
+            output, _ = rx.communicate(timeout=6)
+            if rx.returncode != 1 or output:
+                raise ValueError("native receiver did not reject wrong marker")
+        finally:
+            for child in children:
+                if child.poll() is None:
+                    child.kill()
+                child.communicate(timeout=3)
+    print("Native wrong-marker rejection: PASS", flush=True)
+
+
 def selftest(native, cpus):
     row = measure(native, "direct", None, cpus, 64, (1000, 1000), duration=1)
     for direction in (row["outbound"], row["inbound"]):
@@ -186,6 +219,7 @@ def selftest(native, cpus):
     if row["overlap_100ms_buckets"] < 1:
         raise ValueError("no simultaneous accepted slots in calibration")
     print("Direct duplex low-rate calibration: PASS", flush=True)
+    wrong_marker_control(native, cpus)
 
 
 def sha(path):

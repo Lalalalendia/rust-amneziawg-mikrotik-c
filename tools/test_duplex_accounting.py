@@ -1,7 +1,10 @@
 """Accounting negative controls for duplex measurements."""
+from contextlib import closing
 import unittest
 
 from duplex_accounting import accepted_buckets, idle, overlap, summarize
+from packet_flow_duplex import assert_empty
+from paired_udp import peer
 
 
 class DuplexAccountingTests(unittest.TestCase):
@@ -31,6 +34,18 @@ class DuplexAccountingTests(unittest.TestCase):
         self.assertEqual(overlap(a, b), 0)
         self.assertEqual(overlap(a, a), 2)
         self.assertEqual(overlap(a, idle(1)), 0)
+
+
+    def test_idle_socket_check_preserves_timeout_and_rejects_residue(self):
+        with closing(peer()) as sender, closing(peer()) as receiver:
+            original = receiver.gettimeout()
+            assert_empty(receiver)
+            self.assertEqual(receiver.gettimeout(), original)
+            sender.sendto(b"unexpected", receiver.getsockname())
+            with self.assertRaises(ValueError):
+                assert_empty(receiver)
+            self.assertEqual(receiver.gettimeout(), original)
+            assert_empty(receiver)
 
 
 if __name__ == "__main__":
