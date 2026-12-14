@@ -2,6 +2,7 @@
 //! The caller independently approves the message and peer. No live socket
 //! service, peer authentication, key exchange or payload decryption here.
 
+pub mod bootstrap;
 pub mod udp;
 
 use std::io::{self, ErrorKind};

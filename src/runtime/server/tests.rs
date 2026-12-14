@@ -5,6 +5,7 @@ use crate::protocol::wire::FrameError;
 use crate::session::delivery::Target;
 use crate::session::{Route, SessionError, Ticket};
 
+mod bootstrap;
 mod control;
 mod fixtures;
 mod handshakes;
