@@ -16,7 +16,15 @@ fn address(socket: &UdpSocket) -> SocketAddr {
 }
 
 fn socket() -> UdpSocket {
-    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket_at("127.0.0.1:0")
+}
+
+fn socket_v6() -> UdpSocket {
+    socket_at("[::1]:0")
+}
+
+fn socket_at(address: &str) -> UdpSocket {
+    let socket = UdpSocket::bind(address).unwrap();
     socket
         .set_read_timeout(Some(Duration::from_secs(2)))
         .unwrap();
@@ -43,6 +51,7 @@ struct Lab {
     server: LoopbackServer,
     native: UdpSocket,
     front: SocketAddr,
+    front6: Option<SocketAddr>,
     back: SocketAddr,
     now: Instant,
 }
@@ -61,6 +70,10 @@ impl Lab {
     }
 
     fn with_limits(limits: Option<Limits>) -> Self {
+        Self::with_fronts(limits, false)
+    }
+
+    fn with_fronts(limits: Option<Limits>, dual: bool) -> Self {
         let native = socket();
         let front = "127.0.0.1:0".parse().unwrap();
         let endpoint = Endpoint {
@@ -69,18 +82,41 @@ impl Lab {
         };
         let values = server_values();
         let profiles = profiles(&values, Mode::Server);
-        let server = match limits {
-            Some(limits) => LoopbackServer::bind_queued(front, endpoint, &profiles, TTL, limits),
-            None => LoopbackServer::bind(front, endpoint, &profiles, TTL),
+        let server = if dual {
+            LoopbackServer::bind_dual(
+                front,
+                "[::1]:0".parse().unwrap(),
+                endpoint,
+                &profiles,
+                TTL,
+                limits,
+            )
+        } else {
+            match limits {
+                Some(limits) => LoopbackServer::bind_queued(front, endpoint, &profiles, TTL, limits),
+                None => LoopbackServer::bind(front, endpoint, &profiles, TTL),
+            }
         }
         .unwrap();
         let (front, back) = server.addresses().unwrap();
+        let (primary, front6) = server.client_addresses().unwrap();
+        assert_eq!(primary, front);
+        assert_eq!(front6.is_some(), dual);
         Self {
             server,
             native,
             front,
+            front6,
             back,
             now: Instant::now(),
+        }
+    }
+
+    fn front_for(&self, socket: &UdpSocket) -> SocketAddr {
+        if address(socket).is_ipv4() {
+            self.front
+        } else {
+            self.front6.unwrap()
         }
     }
 
@@ -140,7 +176,10 @@ impl Lab {
     fn admit(&mut self, socket: &UdpSocket, peer: u8, profile: u8, index: u32) -> Ticket {
         let native = handshake(1, index, 0, 1);
         socket
-            .send_to(&encode(&client(peer, profile), &native), self.front)
+            .send_to(
+                &encode(&client(peer, profile), &native),
+                self.front_for(socket),
+            )
             .unwrap();
         let ClientStep::Forwarded(ticket) = self.client_poll(
             socket,
@@ -157,7 +196,7 @@ impl Lab {
 
     fn expect_wire(&self, socket: &UdpSocket, codec: &WireProfile, native: &[u8]) {
         let (wire, source) = read(socket);
-        assert_eq!(source, self.front);
+        assert_eq!(source, self.front_for(socket));
         let mut decoded = [0; 1500];
         let result = codec.decode(&wire, &mut decoded).unwrap();
         assert_eq!(&decoded[..result.length], native);
@@ -183,9 +222,18 @@ impl Lab {
 
 #[test]
 fn two_real_client_sockets_receive_only_their_approved_profile_and_payload() {
-    let mut lab = Lab::new();
+    two_real_clients(false);
+}
+
+#[test]
+fn dual_stack_clients_share_native_endpoint_without_cross_delivery() {
+    two_real_clients(true);
+}
+
+fn two_real_clients(dual: bool) {
+    let mut lab = Lab::with_fronts(None, dual);
     let a = socket();
-    let b = socket();
+    let b = if dual { socket_v6() } else { socket() };
     let ca = client(0, 0);
     let cb = client(1, 1);
     let first = lab.admit(&a, 0, 0, 10);
@@ -206,7 +254,9 @@ fn two_real_client_sockets_receive_only_their_approved_profile_and_payload() {
                 .unwrap()
                 .capture_ingress(ticket, lab.now)
                 .unwrap();
-            socket.send_to(&encode(codec, &native), lab.front).unwrap();
+            socket
+                .send_to(&encode(codec, &native), lab.front_for(socket))
+                .unwrap();
             assert!(matches!(
                 lab.client_poll(
                     socket,
@@ -234,12 +284,13 @@ fn two_real_client_sockets_receive_only_their_approved_profile_and_payload() {
     ));
     empty(&a);
     empty(&b);
-    assert_eq!(lab.server.socket_count(), 2);
+    assert_eq!(lab.server.socket_count(), if dual { 3 } else { 2 });
     lab.server.stop();
     assert_eq!(lab.server.socket_count(), 0);
     assert!(lab.server.core().is_none());
     let _front = UdpSocket::bind(lab.front).unwrap();
     let _back = UdpSocket::bind(lab.back).unwrap();
+    let _front6 = lab.front6.map(|address| UdpSocket::bind(address).unwrap());
 }
 
 #[test]
@@ -442,10 +493,26 @@ fn queued_udp_preserves_two_directions_and_stops_reading_at_capacity() {
 
 #[test]
 fn queued_udp_drops_old_route_after_migration_and_preserves_other_client() {
-    let mut lab = Lab::queued(2);
+    queued_migration(false);
+}
+
+#[test]
+fn queued_dual_stack_migration_retires_old_family_and_preserves_other_peer() {
+    queued_migration(true);
+}
+
+fn queued_migration(dual: bool) {
+    let mut lab = Lab::with_fronts(
+        Some(Limits {
+            slots: 2,
+            max_payload: 1500,
+            max_age: Duration::from_secs(1),
+        }),
+        dual,
+    );
     let a = socket();
-    let moved = socket();
-    let b = socket();
+    let moved = if dual { socket_v6() } else { socket() };
+    let b = if dual { socket_v6() } else { socket() };
     let ca = client(0, 0);
     let cb = client(1, 1);
     let first = lab.admit(&a, 0, 0, 10);
@@ -469,7 +536,9 @@ fn queued_udp_drops_old_route_after_migration_and_preserves_other_client() {
         .capture_ingress(first, lab.now)
         .unwrap();
     let native = data(100, 2);
-    moved.send_to(&encode(&ca, &native), lab.front).unwrap();
+    moved
+        .send_to(&encode(&ca, &native), lab.front_for(&moved))
+        .unwrap();
     let ClientStep::Queued(current) = lab.client_poll(
         &moved,
         0,
