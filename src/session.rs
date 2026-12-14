@@ -84,6 +84,17 @@ struct Pending {
     sent_at: Instant,
 }
 
+struct BindingChange {
+    slot: usize,
+    target: usize,
+    entry: Entry,
+}
+
+enum PendingPlan {
+    Existing(PendingToken),
+    Fresh(Pending),
+}
+
 /// Fixed capacity and bounded lookup. No allocation on admission, rekey or move.
 pub struct Sessions {
     owner: usize,
@@ -282,21 +293,16 @@ impl Sessions {
             })
     }
 
-    pub fn bind_server(
-        &mut self,
+    fn plan_binding(
+        &self,
         ticket: Ticket,
         server: u32,
         now: Instant,
-    ) -> Result<(), SessionError> {
+    ) -> Result<BindingChange, SessionError> {
         if server == 0 {
             return Err(SessionError::Invalid);
         }
-        let mut current = self
-            .active(ticket.slot, now)
-            .filter(|e| {
-                self.owner == ticket.owner && e.generation == ticket.generation && e.touched <= now
-            })
-            .ok_or(SessionError::Stale)?;
+        let mut current = self.current_entry(ticket, now)?;
         let target = index(server);
         if self.reverse[target]
             .is_some_and(|slot| slot != ticket.slot && self.active(slot, now).is_some())
@@ -309,12 +315,30 @@ impl Sessions {
                 .binding_revision
                 .checked_add(1)
                 .ok_or(SessionError::GenerationExhausted)?;
-            self.remove(ticket.slot);
             current.server = Some(server);
             current.last_counter = None;
-            self.slots[ticket.slot] = Some(current);
         }
-        self.reverse[target] = Some(ticket.slot);
+        Ok(BindingChange {
+            slot: ticket.slot,
+            target,
+            entry: current,
+        })
+    }
+
+    fn publish_binding(&mut self, change: BindingChange) {
+        self.remove(change.slot);
+        self.slots[change.slot] = Some(change.entry);
+        self.reverse[change.target] = Some(change.slot);
+    }
+
+    pub fn bind_server(
+        &mut self,
+        ticket: Ticket,
+        server: u32,
+        now: Instant,
+    ) -> Result<(), SessionError> {
+        let change = self.plan_binding(ticket, server, now)?;
+        self.publish_binding(change);
         Ok(())
     }
 

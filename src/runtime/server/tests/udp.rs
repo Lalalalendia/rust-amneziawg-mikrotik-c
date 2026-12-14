@@ -539,3 +539,38 @@ fn queued_udp_expiry_and_stop_discard_owned_payloads() {
     let _front = UdpSocket::bind(lab.front).unwrap();
     let _back = UdpSocket::bind(lab.back).unwrap();
 }
+
+#[test]
+fn conflicting_native_initiation_is_not_sent_and_server_remains_active() {
+    let mut lab = Lab::new();
+    let a = socket();
+    let b = socket();
+    let ca = client(0, 0);
+    let cb = client(1, 1);
+    let first = lab.admit(&a, 0, 0, 10);
+    let second = lab.admit(&b, 1, 1, 20);
+    lab.establish(&a, &ca, first, (10, 100), 2);
+    lab.establish(&b, &cb, second, (20, 200), 3);
+    let first_init = handshake(1, 500, 0, 2);
+    let NativeStep::Forwarded(Some(token)) =
+        lab.native_poll(&first_init, Some(Target::Initiate(0)))
+    else {
+        panic!("initial send failed");
+    };
+    lab.expect_wire(&a, &ca, &first_init);
+    let conflicting = handshake(1, 500, 0, 3);
+    assert!(matches!(
+        lab.native_poll(&conflicting, Some(Target::Initiate(1))),
+        NativeStep::Rejected(_)
+    ));
+    empty(&a);
+    empty(&b);
+    assert_eq!(lab.server.socket_count(), 2);
+    assert!(lab.server.core().unwrap().capture_pending(0, 500, lab.now) == Some(token));
+    let native = data(20, 1);
+    assert!(matches!(
+        lab.native_poll(&native, Some(Target::Session(second))),
+        NativeStep::Forwarded(None)
+    ));
+    lab.expect_wire(&b, &cb, &native);
+}

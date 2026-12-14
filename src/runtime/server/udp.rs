@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use zeroize::{Zeroize, Zeroizing};
 
-use super::{ClientApproval, ServerCore, ServerError};
+use super::{ClientApproval, ControlSendError, ServerCore, ServerError};
 use crate::config::profile_set::ProfileSet;
 use crate::protocol::native::{NativeHeader, NativeMessage};
 use crate::runtime::server_queue::{Destination, PayloadQueue};
@@ -200,6 +200,35 @@ impl LoopbackServer {
     }
 }
 
+fn transient(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::WouldBlock | ErrorKind::Interrupted | ErrorKind::TimedOut
+    )
+}
+
+fn send_native_control(
+    core: &mut ServerCore,
+    front: &UdpSocket,
+    message: NativeMessage<'_>,
+    target: Target,
+    output: &mut [u8],
+    now: Instant,
+) -> Result<NativeStep, UdpError> {
+    let result = core.send_control(message, target, output, now, |route, wire| {
+        if !route.address.ip().is_loopback() {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        front.send_to(wire, route.address)
+    });
+    match result {
+        Ok(token) => Ok(NativeStep::Forwarded(token)),
+        Err(ControlSendError::Rejected(error)) => Ok(NativeStep::Rejected(error)),
+        Err(ControlSendError::Io(error)) if transient(&error) => Ok(NativeStep::Dropped),
+        Err(ControlSendError::Io(error)) => Err(error.into()),
+    }
+}
+
 fn admitted(outcome: Receive) -> Result<(), UdpError> {
     match outcome {
         Receive::Queued(_) => Ok(()),
@@ -351,6 +380,16 @@ impl Live {
         let Some(target) = approve(&message) else {
             return Ok(NativeStep::Dropped);
         };
+        if !matches!(message.header(), NativeHeader::Transport { .. }) {
+            return send_native_control(
+                &mut self.core,
+                &self.front,
+                message,
+                target,
+                &mut self.output[..],
+                now,
+            );
+        }
         let prepared =
             match self
                 .core
@@ -381,15 +420,6 @@ impl Live {
         if self.front.send_to(wire, route.address)? != wire.len() {
             return Err(io::Error::from(ErrorKind::WriteZero).into());
         }
-        let pending = if matches!(message.header(), NativeHeader::Initiation { .. }) {
-            Some(
-                self.core
-                    .confirm_initiation_sent(&prepared, now)
-                    .map_err(UdpError::Core)?,
-            )
-        } else {
-            None
-        };
-        Ok(NativeStep::Forwarded(pending))
+        Ok(NativeStep::Forwarded(None))
     }
 }
