@@ -1,5 +1,5 @@
 //! Portable nonblocking UDP for two fixed, explicitly configured peers.
-//! Payloads remain opaque. The executable does not start a relay.
+//! Payloads remain opaque. The explicit fixed-peer MVP uses this transport.
 
 use std::io::{self, ErrorKind};
 use std::net::{SocketAddr, UdpSocket};
