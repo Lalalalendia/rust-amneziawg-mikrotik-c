@@ -40,6 +40,8 @@ pub struct ResponseHint {
     pub server_index: u32,
 }
 
+mod transport;
+
 pub struct Bootstrap {
     owner: usize,
     provisional: Provisional,

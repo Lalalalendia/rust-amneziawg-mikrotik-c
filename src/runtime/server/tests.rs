@@ -7,6 +7,7 @@ use crate::session::{Route, SessionError, Ticket};
 
 mod bootstrap;
 mod bootstrap_reply;
+mod bootstrap_static;
 mod control;
 mod fixtures;
 mod handshakes;
