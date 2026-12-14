@@ -7,7 +7,7 @@ use std::time::Duration;
 use super::super::fixtures::{
     TTL, client_with_key, data, encode, handshake_with_key, scale_public, scale_values,
 };
-use super::{Lab, empty, read, socket, socket_v6};
+use super::lab::{Lab, empty, read, socket, socket_v6};
 use crate::protocol::wire::WireProfile;
 use crate::runtime::server::ClientApproval;
 use crate::runtime::server::udp::{ClientStep, NativeStep};
