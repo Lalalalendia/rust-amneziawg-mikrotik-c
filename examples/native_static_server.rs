@@ -20,6 +20,7 @@ const FRONT: &str = "192.0.2.1:31820";
 const NATIVE: &str = "127.0.0.1:51820";
 const CLIENTS: [&str; 2] = ["192.0.2.2:31821", "198.51.100.2:31821"];
 const MOVED_CLIENT: &str = "192.0.2.2:31822";
+const MOVED_IP_CLIENT: &str = "203.0.113.2:31821";
 const MAX_FRAME: usize = 1500;
 
 fn core() -> ServerCore {
@@ -62,7 +63,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new(leased: bool, rehandshake: bool) -> Self {
+    fn new(leased: bool, rehandshake: bool, ip_move: bool) -> Self {
         let core = core();
         let bootstrap = if rehandshake {
             Bootstrap::with_rehandshake_leases(&core)
@@ -83,7 +84,14 @@ impl Fixture {
             front,
             native,
             clients: CLIENTS.map(|address| address.parse().unwrap()),
-            moved_client: rehandshake.then(|| MOVED_CLIENT.parse().unwrap()),
+            moved_client: rehandshake.then(|| {
+                let address = if ip_move {
+                    MOVED_IP_CLIENT
+                } else {
+                    MOVED_CLIENT
+                };
+                address.parse().unwrap()
+            }),
         }
     }
 
@@ -194,7 +202,8 @@ fn handle(result: Result<(), BootstrapError>) -> io::Result<()> {
 fn main() -> io::Result<()> {
     let leased = std::env::var_os("AWG_TEST_STATIC_LEASE").is_some();
     let rehandshake = leased && std::env::var_os("AWG_TEST_REHANDSHAKE_LEASE").is_some();
-    let mut fixture = Fixture::new(leased, rehandshake);
+    let ip_move = rehandshake && std::env::var_os("AWG_TEST_IP_MOVE").is_some();
+    let mut fixture = Fixture::new(leased, rehandshake, ip_move);
     let mut input = Zeroizing::new([0; MAX_FRAME + 1]);
     let mut output = Zeroizing::new([0; MAX_FRAME]);
     let start = Instant::now();

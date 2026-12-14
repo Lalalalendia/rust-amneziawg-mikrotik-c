@@ -31,6 +31,7 @@ jobs:
           path: reference
           persist-credentials: false
       - name: Build unchanged C and Rust fixture
+        id: build
         run: |
           set -euo pipefail
           sudo apt-get update -qq
@@ -86,7 +87,19 @@ jobs:
             --rust target/release/examples/native_static_server \
             --output results/native-static-auto-move-pair.json
           test -s results/native-static-auto-move-pair.json
+      - name: Matched autonomous IP-only recovery
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          sudo -n python3 -u tools/native_static_auto_move.py \
+            --reference reference-build/awg-proxy \
+            --reference-tree reference \
+            --rust target/release/examples/native_static_server \
+            --ip-move --output results/native-static-auto-ip-pair.json
+          test -s results/native-static-auto-ip-pair.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
           name: native-static-pair
           path: results/native-static*-pair.json
