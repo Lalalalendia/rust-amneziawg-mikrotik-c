@@ -65,7 +65,10 @@ struct Fixture {
 impl Fixture {
     fn new(leased: bool, rehandshake: bool, ip_move: bool) -> Self {
         let core = core();
-        let bootstrap = if rehandshake {
+        let server_init = leased && std::env::var_os("AWG_TEST_SERVER_INIT").is_some();
+        let bootstrap = if server_init {
+            Bootstrap::with_server_initiation_leases(&core)
+        } else if rehandshake {
             Bootstrap::with_rehandshake_leases(&core)
         } else if leased {
             Bootstrap::with_static_leases(&core)
@@ -121,6 +124,12 @@ impl Fixture {
                     self.native.send(bytes)
                 })
                 .map(|_| ()),
+            MessageKind::Response => self
+                .bootstrap
+                .forward_server_response(&self.core, candidate, input, output, now, |bytes| {
+                    self.native.send(bytes)
+                })
+                .map(|_| ()),
             MessageKind::Transport => self.bootstrap.forward_static_client(
                 &self.core,
                 candidate,
@@ -162,7 +171,10 @@ impl Fixture {
             MessageKind::Transport => self
                 .bootstrap
                 .forward_static_native(&self.core, &message, output, now, send),
-            _ => Ok(()),
+            MessageKind::Initiation => self
+                .bootstrap
+                .forward_server_initiation(&self.core, &message, output, now, send)
+                .map(|_| ()),
         }
     }
 
