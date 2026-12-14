@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
@@ -10,6 +11,8 @@ use crate::runtime::server::udp::{ClientStep, LoopbackServer, NativeStep, UdpErr
 use crate::session::Ticket;
 use crate::session::delivery::Target;
 use crate::transport::{Endpoint, Limits, Transmit};
+
+mod scale;
 
 fn address(socket: &UdpSocket) -> SocketAddr {
     socket.local_addr().unwrap()
@@ -74,14 +77,21 @@ impl Lab {
     }
 
     fn with_fronts(limits: Option<Limits>, dual: bool) -> Self {
+        Self::with_server_values(limits, dual, &server_values())
+    }
+
+    fn with_server_values(
+        limits: Option<Limits>,
+        dual: bool,
+        values: &BTreeMap<String, String>,
+    ) -> Self {
         let native = socket();
         let front = "127.0.0.1:0".parse().unwrap();
         let endpoint = Endpoint {
             bind: "127.0.0.1:0".parse().unwrap(),
             peer: address(&native),
         };
-        let values = server_values();
-        let profiles = profiles(&values, Mode::Server);
+        let profiles = profiles(values, Mode::Server);
         let server = if dual {
             LoopbackServer::bind_dual(
                 front,
