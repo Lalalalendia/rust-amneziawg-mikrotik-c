@@ -2,7 +2,7 @@
 //! all fixture datagrams are paced and every expected packet is checked.
 
 use std::net::UdpSocket;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::super::fixtures::{
     TTL, client_with_key, data, encode, handshake_with_key, scale_public, scale_values,
@@ -17,6 +17,7 @@ use crate::transport::{Limits, Transmit};
 
 const SLOTS: usize = 16;
 const ROUNDS: u64 = 8;
+const RESOURCE_ROUNDS: u64 = 128;
 
 struct Peer {
     socket: UdpSocket,
@@ -112,11 +113,11 @@ impl Peer {
         lab.expect_wire(&self.socket, &self.codec, &data(self.client, counter));
     }
 
-    fn reject_other_ticket(&self, lab: &mut Lab, other: &Self) {
+    fn reject_other_ticket(&self, lab: &mut Lab, other: &Self, counter: u64) {
         // The native receiver belongs to this peer, not the supplied ticket.
         assert!(matches!(
             lab.native_poll(
-                &data(self.client, ROUNDS + 1),
+                &data(self.client, counter),
                 Some(Target::Session(other.ticket))
             ),
             NativeStep::Rejected(_)
@@ -129,7 +130,7 @@ impl Peer {
             .unwrap()
             .capture_ingress(other.ticket, lab.now)
             .unwrap();
-        let incoming = data(self.server, ROUNDS + 1);
+        let incoming = data(self.server, counter);
         self.socket
             .send_to(&encode(&self.codec, &incoming), lab.front_for(&self.socket))
             .unwrap();
@@ -171,10 +172,10 @@ fn round(lab: &mut Lab, peers: &[Peer], counter: u64) {
     }
 }
 
-fn reject_cross_peer(lab: &mut Lab, peers: &[Peer]) {
+fn reject_cross_peer(lab: &mut Lab, peers: &[Peer], counter: u64) {
     for (index, peer) in peers.iter().enumerate() {
         let other = &peers[(index + 1) % peers.len()];
-        peer.reject_other_ticket(lab, other);
+        peer.reject_other_ticket(lab, other, counter);
         assert_eq!(lab.server.pending_payloads(), Some([(0, 0), (0, 0)]));
     }
     empty(&lab.native);
@@ -204,7 +205,7 @@ fn verify_deadlines_and_stop(lab: &mut Lab, peers: &[Peer]) {
     let _native = UdpSocket::bind(lab.back).unwrap();
 }
 
-fn run(count: usize) {
+fn run(count: usize, rounds: u64) {
     let limits = Limits {
         slots: SLOTS,
         max_payload: 1500,
@@ -216,30 +217,63 @@ fn run(count: usize) {
         .collect();
     assert_eq!(peers.len(), count);
     assert_eq!(lab.server.socket_count(), 3);
-    for counter in 1..=ROUNDS {
+    let started = Instant::now();
+    for counter in 1..=rounds {
         lab.now += Duration::from_millis(1);
         round(&mut lab, &peers, counter);
     }
-    reject_cross_peer(&mut lab, &peers);
+    let elapsed = started.elapsed();
+    reject_cross_peer(&mut lab, &peers, rounds + 1);
     verify_deadlines_and_stop(&mut lab, &peers);
+    if rounds == RESOURCE_ROUNDS {
+        let datagrams = 2 * count as u64 * rounds;
+        println!(
+            "\nAWG_SCALE_SAMPLE_V1 peers={count} rounds={rounds} datagrams={datagrams} elapsed_ns={}",
+            elapsed.as_nanos()
+        );
+    }
 }
 
 #[test]
 fn sixteen_concurrent_client_sessions() {
-    run(16);
+    run(16, ROUNDS);
 }
 
 #[test]
 fn sixty_four_concurrent_client_sessions() {
-    run(64);
+    run(64, ROUNDS);
 }
 
 #[test]
 fn one_hundred_twenty_eight_concurrent_client_sessions() {
-    run(128);
+    run(128, ROUNDS);
 }
 
 #[test]
 fn maximum_256_concurrent_client_sessions() {
-    run(256);
+    run(256, ROUNDS);
+}
+
+#[test]
+#[ignore = "isolated release resource probe"]
+fn resource_16_clients() {
+    run(16, RESOURCE_ROUNDS);
+}
+
+#[test]
+#[ignore = "isolated release resource probe"]
+fn resource_64_clients() {
+    run(64, RESOURCE_ROUNDS);
+}
+
+#[test]
+#[ignore = "isolated release resource probe"]
+fn resource_128_clients() {
+    run(128, RESOURCE_ROUNDS);
+}
+
+#[test]
+#[ignore = "isolated release resource probe"]
+fn resource_256_clients() {
+    run(256, RESOURCE_ROUNDS);
 }
