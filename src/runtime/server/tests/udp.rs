@@ -10,6 +10,7 @@ use crate::session::delivery::Target;
 use crate::transport::{Endpoint, Limits, Transmit};
 
 mod lab;
+mod scale;
 use lab::{Lab, address, empty, read, socket, socket_v6};
 
 #[test]
