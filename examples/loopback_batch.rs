@@ -1,5 +1,9 @@
 //! Linux-only bounded UDP batching experiments on localhost.
 #[cfg(target_os = "linux")]
+#[path = "loopback_batch/gso.rs"]
+mod gso;
+
+#[cfg(target_os = "linux")]
 mod linux {
     use std::collections::BTreeMap;
     use std::io::{self, ErrorKind};
@@ -41,6 +45,8 @@ mod linux {
         head: usize,
         end: usize,
         admitted: Instant,
+        gso_enabled: bool,
+        counters: Option<super::gso::Counters>,
     }
 
     fn count(result: libc::c_int) -> io::Result<usize> {
@@ -73,6 +79,8 @@ mod linux {
                 head: 0,
                 end: 0,
                 admitted: Instant::now(),
+                gso_enabled: false,
+                counters: None,
             }
         }
 
@@ -131,6 +139,19 @@ mod linux {
                 self.retire(pending);
                 return Err(ErrorKind::TimedOut.into());
             }
+            if self.gso_enabled {
+                let sent = super::gso::try_send(
+                    socket,
+                    &self.slots[self.head..self.end],
+                    &self.lengths[self.head..self.end],
+                    &mut self.gso_enabled,
+                    self.counters.as_mut(),
+                )?;
+                if let Some(sent) = sent {
+                    self.retire(sent);
+                    return Ok(sent);
+                }
+            }
             let mut vectors: [libc::iovec; N] = std::array::from_fn(|i| {
                 let index = self.head + i;
                 if index < self.end {
@@ -146,6 +167,9 @@ mod linux {
                 }
             });
             let mut messages = headers(&mut vectors);
+            if let Some(stats) = &mut self.counters {
+                stats.ordinary_calls += 1;
+            }
             // SAFETY: pending entries reference initialized live buffers and
             // connected socket. The kernel reads only the supplied lengths.
             let sent = count(unsafe {
@@ -160,6 +184,9 @@ mod linux {
                 if message.msg_len as usize != self.lengths[self.head + i] {
                     return Err(ErrorKind::WriteZero.into());
                 }
+            }
+            if let Some(stats) = &mut self.counters {
+                stats.ordinary_packets += sent as u64;
             }
             self.retire(sent);
             Ok(sent)
@@ -377,8 +404,10 @@ mod linux {
             .collect();
         let profile = wire_profile(&values)?;
         let requested = std::env::var("AWG_TEST_BATCH_DEPTH");
+        let gso = std::env::var_os("AWG_TEST_BATCH_GSO").is_some();
+        let report = std::env::var_os("AWG_TEST_BATCH_REPORT").is_some();
         if inplace {
-            if !matches!(requested, Err(std::env::VarError::NotPresent)) {
+            if gso || report || !matches!(requested, Err(std::env::VarError::NotPresent)) {
                 return Err(ErrorKind::InvalidInput.into());
             }
             return run_inplace(local, remote, &profile);
@@ -389,15 +418,15 @@ mod linux {
             Err(_) => return Err(ErrorKind::InvalidInput.into()),
         };
         let drain = std::env::var_os("AWG_TEST_BATCH_DRAIN").is_some();
-        if drain && depth != SLOTS {
+        if drain && (depth != SLOTS || gso || report) {
             return Err(ErrorKind::InvalidInput.into());
         }
         match depth {
-            1 => run_mapped_depth::<1>(local, remote, &profile, drain),
-            4 => run_mapped_depth::<4>(local, remote, &profile, drain),
-            8 => run_mapped_depth::<8>(local, remote, &profile, drain),
-            16 => run_mapped_depth::<16>(local, remote, &profile, drain),
-            32 => run_mapped_depth::<32>(local, remote, &profile, drain),
+            1 => run_mapped_depth::<1>(local, remote, &profile, drain, gso),
+            4 => run_mapped_depth::<4>(local, remote, &profile, drain, gso),
+            8 => run_mapped_depth::<8>(local, remote, &profile, drain, gso),
+            16 => run_mapped_depth::<16>(local, remote, &profile, drain, gso),
+            32 => run_mapped_depth::<32>(local, remote, &profile, drain, gso),
             _ => Err(ErrorKind::InvalidInput.into()),
         }
     }
@@ -418,11 +447,21 @@ mod linux {
         remote: &UdpSocket,
         profile: &WireProfile,
         drain: bool,
+        gso: bool,
     ) -> io::Result<()> {
         let mut outbound = MappedBatch::<N>::new();
         let mut inbound = MappedBatch::<N>::new();
+        outbound.output.gso_enabled = gso;
+        inbound.output.gso_enabled = gso;
+        let stop = super::gso::report_stop()?;
+        if stop.is_some() {
+            outbound.output.counters = Some(super::gso::Counters::default());
+            inbound.output.counters = Some(super::gso::Counters::default());
+        }
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(20) {
+        while start.elapsed() < Duration::from_secs(20)
+            && !super::gso::stop_requested(stop.as_ref())
+        {
             let progress = if drain {
                 outbound.step_drained(local, remote, profile, true)?
                     + inbound.step_drained(remote, local, profile, false)?
@@ -432,6 +471,11 @@ mod linux {
             };
             if progress == 0 && outbound.output.empty() && inbound.output.empty() {
                 wait_readable(local, remote)?;
+            }
+        }
+        for (direction, output) in [("outbound", &outbound.output), ("inbound", &inbound.output)] {
+            if let Some(stats) = &output.counters {
+                stats.report(direction, output.end - output.head);
             }
         }
         Ok(())
@@ -491,7 +535,10 @@ mod linux {
         if std::env::var_os("AWG_TEST_BATCH_MAP").is_some() {
             return run_mapped(&local, &remote, false);
         }
-        if std::env::var_os("AWG_TEST_BATCH_DEPTH").is_some() {
+        if std::env::var_os("AWG_TEST_BATCH_DEPTH").is_some()
+            || std::env::var_os("AWG_TEST_BATCH_GSO").is_some()
+            || std::env::var_os("AWG_TEST_BATCH_REPORT").is_some()
+        {
             return Err(ErrorKind::InvalidInput.into());
         }
         let wait = std::env::var_os("AWG_TEST_BATCH_WAIT").is_some();

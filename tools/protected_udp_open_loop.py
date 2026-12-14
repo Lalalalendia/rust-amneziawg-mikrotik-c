@@ -11,6 +11,8 @@ import time
 from contextlib import closing
 
 from native_udp_driver import run_native
+import gso_report
+import gso_calibration
 from packet_flow_open_loop import COLUMNS, collect, frame, payload
 from paired_udp import initiation, peer, profile, usage
 
@@ -77,7 +79,7 @@ def prime(client, server, front, remote, helper, body):
         raise ValueError("unexpected inbound transport")
 
 
-def measure(name, backend, binary, helper, cpus, direction, size, rate):
+def measure(name, backend, binary, helper, cpus, direction, size, rate, report=None):
     with closing(peer()) as client, closing(peer()) as server:
         with closing(peer()) as reservation:
             front = reservation.getsockname()
@@ -92,19 +94,44 @@ def measure(name, backend, binary, helper, cpus, direction, size, rate):
         if backend.startswith("depth_"):
             params["AWG_TEST_BATCH_MAP"] = "1"
             params["AWG_TEST_BATCH_DEPTH"] = backend.removeprefix("depth_")
-        if backend != "c":
+        c_owner = backend in ("c", "c_gso", "c_plain")
+        instrumented = backend.startswith(("gso_", "plain_"))
+        enabled = backend.startswith("gso_")
+        depth = 0
+        if backend in ("c_gso", "c_plain"):
+            params["AWG_NO_GRO"] = "1"
+            params["AWG_NO_GSO"] = "0" if backend == "c_gso" else "1"
+        if instrumented:
+            depth = int(backend.rsplit("_", 1)[1])
+            params["AWG_TEST_BATCH_MAP"] = "1"
+            params["AWG_TEST_BATCH_DEPTH"] = str(depth)
+            params["AWG_TEST_BATCH_REPORT"] = "1"
+            if enabled:
+                params["AWG_TEST_BATCH_GSO"] = "1"
+        if not c_owner:
             cmd.extend(str(a[1]) for a in (front, client.getsockname(), server.getsockname()))
-        proc = subprocess.Popen(cmd, env=params, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL)
+        proc = subprocess.Popen(
+            cmd, env=params,
+            stdin=subprocess.PIPE if instrumented else subprocess.DEVNULL,
+            stdout=subprocess.PIPE if instrumented else subprocess.DEVNULL,
+        )
         try:
             remote = startup(proc, client, server, front, helper)
             body = payload(size)
             prime(client, server, front, remote, helper, body)
             if direction == "outbound":
-                return collect(proc, client, server, front, remote, (4, 400),
-                               body, rate, cpus[2], helper)
-            return collect(proc, server, client, remote, front, (400, 4),
-                           body, rate, cpus[2], helper)
+                result = collect(proc, client, server, front, remote, (4, 400),
+                                 body, rate, cpus[2], helper)
+            else:
+                result = collect(proc, server, client, remote, front, (400, 4),
+                                 body, rate, cpus[2], helper)
+            if instrumented:
+                if report is None:
+                    raise RuntimeError("missing offload report destination")
+                path, sample = report
+                stats = gso_report.finish(proc, enabled, depth)
+                gso_report.append(path, (sample, backend, direction, size, rate), stats)
+            return result
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -144,7 +171,16 @@ def main():
     parser.add_argument("--calibration", type=Path, required=True)
     parser.add_argument("--drain", action="store_true", help="include bounded direction drain")
     parser.add_argument("--depth-sweep", action="store_true", help="compare mapped batch depths")
+    parser.add_argument("--gso-sweep", action="store_true", help="compare GSO on/off")
+    parser.add_argument("--offload-stats", type=Path, help="whole-owner counters CSV")
+    parser.add_argument("--rate-plan", type=Path, help="frozen calibrated GSO targets")
     args = parser.parse_args()
+    if args.gso_sweep != (args.rate_plan is not None):
+        parser.error("--gso-sweep requires --rate-plan, and vice versa")
+    if args.gso_sweep and (args.depth_sweep or args.drain or args.baseline_batch):
+        parser.error("--gso-sweep is a separate experiment")
+    if args.gso_sweep != (args.offload_stats is not None):
+        parser.error("--gso-sweep requires --offload-stats, and vice versa")
     if args.depth_sweep and (args.drain or args.baseline_batch):
         parser.error("--depth-sweep is separate from --drain and --baseline-batch")
     from packet_flow_topology import choose_cpus
@@ -158,14 +194,22 @@ def main():
           file=sys.stderr)
     low = direct(args.helper, cpus, 64, 1000, 1)
     assert low[4] >= 900 and low[6] == 0
-    with args.calibration.open("w", newline="") as stream:
-        writer = csv.writer(stream, lineterminator="\n")
-        writer.writerow(["bytes", "target_pps", "planned", "attempted", "accepted",
-                         "received", "loss", "skipped_slots", "elapsed_ns",
-                         "sender_cpu_ns", "receiver_cpu_ns", "tail_received"])
-        for size in SIZES:
-            for rate in RATES:
-                writer.writerow(direct(args.helper, cpus, size, rate, 2))
+    rates = {size: RATES for size in SIZES}
+    if args.gso_sweep:
+        rates = gso_calibration.preflight(
+            args.calibration, args.rate_plan, SIZES,
+            lambda size, rate: direct(args.helper, cpus, size, rate, 2),
+            os.sysconf("SC_CLK_TCK"),
+        )
+    else:
+        with args.calibration.open("w", newline="") as stream:
+            writer = csv.writer(stream, lineterminator="\n")
+            writer.writerow(["bytes", "target_pps", "planned", "attempted", "accepted",
+                             "received", "loss", "skipped_slots", "elapsed_ns",
+                             "sender_cpu_ns", "receiver_cpu_ns", "tail_received"])
+            for size in SIZES:
+                for rate in RATES:
+                    writer.writerow(direct(args.helper, cpus, size, rate, 2))
     owners = [("c", args.reference), ("wait", args.rust), ("mapped_batch_wait", args.batch)]
     if args.baseline_batch:
         owners.insert(2, ("baseline_mapped_batch_wait", args.baseline_batch))
@@ -176,17 +220,31 @@ def main():
         owners = [("c", args.reference), ("wait", args.rust)]
         owners.extend((f"depth_{depth}", args.batch) for depth in (1, 4, 8, 16, 32))
         repeats = 3
+    if args.gso_sweep:
+        owners = [("c_plain", args.reference), ("c_gso", args.reference)]
+        for depth in (8, 16):
+            owners.extend(((f"plain_{depth}", args.batch), (f"gso_{depth}", args.batch)))
+        repeats = 3
+        with args.offload_stats.open("w", newline="") as stream:
+            csv.writer(stream, lineterminator="\n").writerow(
+                ["sample", "backend", "load_direction", "bytes", "target_pps", *gso_report.FIELDS])
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(COLUMNS)
     for sample in range(repeats):
         for size in SIZES:
             for direction in ("outbound", "inbound"):
-                for rate in RATES:
+                for rate in rates[size]:
                     for backend, binary in owners[::1 if sample % 2 == 0 else -1]:
                         result = measure(args.profile, backend, binary, args.helper,
-                                         cpus, direction, size, rate)
+                                         cpus, direction, size, rate,
+                                         (args.offload_stats, sample) if args.gso_sweep else None)
                         writer.writerow([sample, backend, direction, size, rate, *result])
                         sys.stdout.flush()
+    if args.gso_sweep:
+        gso_calibration.postflight(
+            args.calibration, rates,
+            lambda size, rate: direct(args.helper, cpus, size, rate, 2),
+        )
 
 
 if __name__ == "__main__":
