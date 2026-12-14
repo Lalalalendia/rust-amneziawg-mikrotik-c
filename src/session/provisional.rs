@@ -27,11 +27,20 @@ pub struct Token {
     generation: u64,
 }
 
+/// Correlated routing metadata after a complete response send. This is
+/// neither an authenticated binding nor permission to send transport.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct Reply {
+    pub(crate) peer: u8,
+    pub(crate) server: u32,
+}
+
 struct Entry {
     token: Token,
     client: u32,
     candidate: Candidate,
     opened_at: Instant,
+    reply: Option<Reply>,
     native: Zeroizing<[u8; INITIATION_BYTES]>,
 }
 
@@ -68,6 +77,19 @@ impl Reservation<'_> {
                 token
             }
         }
+    }
+}
+
+/// The caller can send the checked response while this entry is exclusively
+/// borrowed. No publication occurs unless it explicitly commits.
+pub(crate) struct ReplyReservation<'a> {
+    entry: &'a mut Entry,
+    reply: Reply,
+}
+
+impl ReplyReservation<'_> {
+    pub(crate) fn commit(self) {
+        self.entry.reply = Some(self.reply);
     }
 }
 
@@ -164,6 +186,7 @@ impl Provisional {
                 client: sender,
                 candidate,
                 opened_at: now,
+                reply: None,
                 native: Zeroizing::new(
                     native.as_bytes().try_into().map_err(|_| SessionError::Invalid)?,
                 ),
@@ -184,12 +207,55 @@ impl Provisional {
     }
 
     pub(crate) fn resolve(&self, token: Token, client: u32, now: Instant) -> Option<Candidate> {
+        Some(self.entry(token, client, now)?.candidate)
+    }
+
+    fn entry(&self, token: Token, client: u32, now: Instant) -> Option<&Entry> {
         if token.owner != self.owner {
             return None;
         }
         let entry = self.slots.get(token.slot)?.as_ref()?;
-        (entry.token == token && entry.client == client && entry.current(now))
-            .then_some(entry.candidate)
+        (entry.token == token && entry.client == client && entry.current(now)).then_some(entry)
+    }
+
+    pub(crate) fn sent_reply(&self, token: Token, client: u32, now: Instant) -> Option<Reply> {
+        self.entry(token, client, now)?.reply
+    }
+
+    pub(crate) fn check_reply(
+        &self,
+        token: Token,
+        client: u32,
+        reply: Reply,
+        now: Instant,
+    ) -> Result<(), SessionError> {
+        let entry = self.entry(token, client, now).ok_or(SessionError::Stale)?;
+        if reply.server == 0 {
+            return Err(SessionError::Invalid);
+        }
+        if entry.reply.is_some_and(|old| old != reply) {
+            return Err(SessionError::Ownership);
+        }
+        if self.slots.iter().flatten().any(|other| {
+            other.token != token
+                && !other.expired(now)
+                && other.reply.is_some_and(|old| old.server == reply.server)
+        }) {
+            return Err(SessionError::Ownership);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn reserve_reply(
+        &mut self,
+        token: Token,
+        client: u32,
+        reply: Reply,
+        now: Instant,
+    ) -> Result<ReplyReservation<'_>, SessionError> {
+        self.check_reply(token, client, reply, now)?;
+        let entry = self.slots[token.slot].as_mut().ok_or(SessionError::Stale)?;
+        Ok(ReplyReservation { entry, reply })
     }
 
     pub(crate) fn expire(&mut self, now: Instant) -> usize {

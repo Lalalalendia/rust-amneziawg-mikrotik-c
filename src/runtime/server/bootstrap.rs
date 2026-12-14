@@ -3,12 +3,13 @@
 //! This is deliberately separate from ClientApproval and live UDP ownership.
 
 use std::io::{self, ErrorKind};
+use std::net::SocketAddr;
 use std::time::Instant;
 
 use super::{ServerCore, ServerError};
 use crate::protocol::native::{NativeHeader, NativeMessage};
 use crate::protocol::wire::FrameError;
-use crate::session::provisional::{Candidate, Provisional, Token};
+use crate::session::provisional::{Candidate, Provisional, Reply, Token};
 use crate::session::{Route, SessionError};
 
 #[derive(Debug)]
@@ -40,14 +41,32 @@ pub struct ResponseHint {
 }
 
 pub struct Bootstrap {
+    owner: usize,
     provisional: Provisional,
 }
 
+fn full_send(count: usize, length: usize) -> Result<(), BootstrapError> {
+    if count != length {
+        return Err(BootstrapError::Io(ErrorKind::WriteZero.into()));
+    }
+    Ok(())
+}
+
 impl Bootstrap {
-    pub fn new() -> Result<Self, BootstrapError> {
+    /// Bind one candidate owner to the lifetime of its actual server core.
+    /// Configuration replacement or service restart requires a new owner.
+    pub fn new(core: &ServerCore) -> Result<Self, BootstrapError> {
         Ok(Self {
+            owner: core.sessions.owner_id(),
             provisional: Provisional::new()?,
         })
+    }
+
+    fn check_owner(&self, core: &ServerCore) -> Result<(), SessionError> {
+        if self.owner != core.sessions.owner_id() {
+            return Err(SessionError::Stale);
+        }
+        Ok(())
     }
 
     /// Decode one explicit candidate profile and reserve only a previously
@@ -62,6 +81,7 @@ impl Bootstrap {
         now: Instant,
         send: impl FnOnce(&[u8]) -> io::Result<usize>,
     ) -> Result<Token, BootstrapError> {
+        self.check_owner(core)?;
         let converted = core.codecs.decode(candidate.profile, wire, output)?;
         let native = NativeMessage::parse(&output[..converted.length], 1500)
             .map_err(|_| FrameError::InvalidNative)?;
@@ -73,10 +93,7 @@ impl Bootstrap {
         }
         let reservation = self.provisional.reserve(candidate, &native, now)?;
         let bytes = native.as_bytes();
-        let count = send(bytes).map_err(BootstrapError::Io)?;
-        if count != bytes.len() {
-            return Err(BootstrapError::Io(ErrorKind::WriteZero.into()));
-        }
+        full_send(send(bytes).map_err(BootstrapError::Io)?, bytes.len())?;
         Ok(reservation.commit())
     }
 
@@ -106,11 +123,18 @@ impl Bootstrap {
         let NativeHeader::Response { sender, receiver } = native.header() else {
             return None;
         };
-        if sender == 0 || core.sessions.lookup(receiver, now).is_some() {
+        self.check_owner(core).ok()?;
+        if sender == 0
+            || core.sessions.lookup(receiver, now).is_some()
+            || core.sessions.native_index_busy(sender, now)
+        {
             return None;
         }
         let candidate = self.provisional.resolve(token, receiver, now)?;
         let peer = core.codecs.intended_peer(native)?;
+        self.provisional
+            .check_reply(token, receiver, Reply { peer, server: sender }, now)
+            .ok()?;
         Some(ResponseHint {
             route: Route {
                 peer,
@@ -120,6 +144,105 @@ impl Bootstrap {
             client_index: receiver,
             server_index: sender,
         })
+    }
+
+    /// Send only a correlated native response, using the exact candidate
+    /// profile. The native socket owner is responsible for provenance.
+    /// Completion records a provisional binding, not ClientApproval.
+    pub fn forward_response(
+        &mut self,
+        core: &ServerCore,
+        token: Token,
+        native: &NativeMessage<'_>,
+        output: &mut [u8],
+        now: Instant,
+        send: impl FnOnce(SocketAddr, &[u8]) -> io::Result<usize>,
+    ) -> Result<ResponseHint, BootstrapError> {
+        let hint = self
+            .correlate_response(core, token, native, now)
+            .ok_or(SessionError::Stale)?;
+        let converted = core
+            .convert(hint.route, native.as_bytes(), output, 1500)
+            .map_err(BootstrapError::Rejected)?;
+        let reply = Reply {
+            peer: hint.route.peer,
+            server: hint.server_index,
+        };
+        let reservation = self
+            .provisional
+            .reserve_reply(token, hint.client_index, reply, now)?;
+        let wire = &output[..converted.length];
+        let count = send(hint.route.address, wire).map_err(BootstrapError::Io)?;
+        full_send(count, wire.len())?;
+        reservation.commit();
+        Ok(hint)
+    }
+
+    /// Read only a fully sent provisional response. Never use this hint
+    /// as a trusted binding, including on the incoming transport path.
+    pub fn sent_response(
+        &self,
+        core: &ServerCore,
+        token: Token,
+        client: u32,
+        now: Instant,
+    ) -> Option<ResponseHint> {
+        self.check_owner(core).ok()?;
+        let candidate = self.provisional.resolve(token, client, now)?;
+        let reply = self.provisional.sent_reply(token, client, now)?;
+        if core.sessions.lookup(client, now).is_some()
+            || core.sessions.native_index_busy(reply.server, now)
+        {
+            return None;
+        }
+        Some(ResponseHint {
+            route: Route {
+                peer: reply.peer,
+                profile: candidate.profile,
+                address: candidate.address,
+            },
+            client_index: client,
+            server_index: reply.server,
+        })
+    }
+
+    /// A native cookie is routed solely to the current provisional token.
+    /// It does not identify a peer, publish a binding or extend a deadline.
+    pub fn capture_cookie(&self, native: &NativeMessage<'_>, now: Instant) -> Option<Token> {
+        let NativeHeader::Cookie { receiver } = native.header() else {
+            return None;
+        };
+        self.provisional.capture(receiver, now)
+    }
+
+    pub fn forward_cookie(
+        &self,
+        core: &ServerCore,
+        token: Token,
+        native: &NativeMessage<'_>,
+        output: &mut [u8],
+        now: Instant,
+        send: impl FnOnce(SocketAddr, &[u8]) -> io::Result<usize>,
+    ) -> Result<(), BootstrapError> {
+        self.check_owner(core)?;
+        let NativeHeader::Cookie { receiver } = native.header() else {
+            return Err(SessionError::Invalid.into());
+        };
+        if core.sessions.lookup(receiver, now).is_some() {
+            return Err(SessionError::Ownership.into());
+        }
+        let candidate = self
+            .provisional
+            .resolve(token, receiver, now)
+            .ok_or(SessionError::Stale)?;
+        let converted = core
+            .codecs
+            .encode_candidate_cookie(candidate.profile, native, output, 1500)?;
+        let wire = &output[..converted.length];
+        full_send(
+            send(candidate.address, wire).map_err(BootstrapError::Io)?,
+            wire.len(),
+        )
     }
 
     pub fn expire(&mut self, now: Instant) -> usize {

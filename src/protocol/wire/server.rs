@@ -8,7 +8,7 @@ use crate::config::general::Mode;
 use crate::config::keys::MAX_SERVER_PEERS;
 use crate::config::profile_set::ProfileSet;
 use crate::crypto::hash::verify_blake2s128;
-use crate::protocol::native::NativeMessage;
+use crate::protocol::native::{MessageKind, NativeMessage};
 
 #[cfg(test)]
 mod tests;
@@ -113,6 +113,23 @@ impl ServerCodecs {
             return Err(FrameError::InvalidNative);
         }
         layout.encode_admitted(&message, output, udp_window, Some(key))
+    }
+
+    /// A native cookie has no recipient MAC1. Before an initiation has
+    /// identified a peer, the provisional route supplies only its profile.
+    /// No other native message is admitted by this peerless conversion.
+    pub(crate) fn encode_candidate_cookie(
+        &self,
+        profile: u8,
+        native: &NativeMessage<'_>,
+        output: &mut [u8],
+        udp_window: usize,
+    ) -> Result<Conversion, FrameError> {
+        if native.kind() != MessageKind::Cookie {
+            return Err(FrameError::InvalidNative);
+        }
+        self.layout(profile)?
+            .encode_admitted(native, output, udp_window, None)
     }
 
     /// Client messages name the same native server, regardless of peer slot.
