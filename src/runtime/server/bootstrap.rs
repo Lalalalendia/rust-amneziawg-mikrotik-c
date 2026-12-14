@@ -41,6 +41,7 @@ pub struct ResponseHint {
     pub server_index: u32,
 }
 
+mod dispatch;
 mod server_initiation;
 mod server_response;
 mod transport;
@@ -131,6 +132,17 @@ impl Bootstrap {
         let converted = core.codecs.decode(candidate.profile, wire, output)?;
         let native = NativeMessage::parse(&output[..converted.length], 1500)
             .map_err(|_| FrameError::InvalidNative)?;
+        self.forward_decoded_initiation(core, candidate, &native, now, send)
+    }
+
+    fn forward_decoded_initiation(
+        &mut self,
+        core: &ServerCore,
+        candidate: Candidate,
+        native: &NativeMessage<'_>,
+        now: Instant,
+        send: impl FnOnce(&[u8]) -> io::Result<usize>,
+    ) -> Result<Token, BootstrapError> {
         let NativeHeader::Initiation { sender } = native.header() else {
             return Err(SessionError::Invalid.into());
         };
@@ -146,7 +158,7 @@ impl Bootstrap {
                 return Err(SessionError::Ownership.into());
             }
         }
-        let reservation = self.provisional.reserve(candidate, &native, now)?;
+        let reservation = self.provisional.reserve(candidate, native, now)?;
         let bytes = native.as_bytes();
         full_send(send(bytes).map_err(BootstrapError::Io)?, bytes.len())?;
         Ok(reservation.commit())

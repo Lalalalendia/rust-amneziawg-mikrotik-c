@@ -103,3 +103,41 @@ fn fixed_mvp_rejects_incomplete_arguments_and_unbounded_duration() {
         assert!(output.stderr.starts_with(b"fixed MVP refused: "));
     }
 }
+
+#[test]
+fn server_mvp_rejects_duplicate_sources_before_binding() {
+    let output = binary()
+        .args([
+            "--experimental-server",
+            "127.0.0.1:0",
+            "1",
+            "127.0.0.1:1234",
+            "127.0.0.1:1234",
+        ])
+        .output()
+        .expect("run binary");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        output.stderr,
+        b"server MVP refused: duplicate client address\n"
+    );
+}
+
+#[test]
+fn server_mvp_requires_server_mode_before_binding() {
+    let output = binary()
+        .args([
+            "--experimental-server",
+            "127.0.0.1:0",
+            "1",
+            "127.0.0.1:1234",
+        ])
+        .env("AWG_LISTEN", "127.0.0.1:1235")
+        .env("AWG_REMOTE", "127.0.0.1:51820")
+        .output()
+        .expect("run binary");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(output.stderr, b"server MVP refused: server mode required\n");
+}

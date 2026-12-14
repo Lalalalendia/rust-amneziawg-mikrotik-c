@@ -1,4 +1,6 @@
-//! Explicit, bounded fixed-peer process entry point. Not production startup.
+//! Explicit, bounded process entry points. Not production startup.
+
+pub mod server;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -37,20 +39,22 @@ const ALLOWED: &[&str] = &[
 
 type Failure = &'static str;
 
-fn snapshot() -> Result<BTreeMap<String, String>, Failure> {
+fn snapshot(server: bool) -> Result<BTreeMap<String, String>, Failure> {
     let mut values = BTreeMap::new();
     for (name, value) in std::env::vars_os() {
         if !name.as_encoded_bytes().starts_with(b"AWG_") {
             continue;
         }
         let name = name.into_string().map_err(|_| "invalid environment name")?;
-        if !ALLOWED.contains(&name.as_str()) {
+        let peer_list = server && name == "AWG_CLIENT_PUBS";
+        if !(ALLOWED.contains(&name.as_str()) || peer_list) {
             return Err("unsupported AWG environment field");
         }
         let value = value
             .into_string()
             .map_err(|_| "invalid environment value")?;
-        if value.len() > 1024 {
+        let limit = if peer_list { 65_536 } else { 1024 };
+        if value.len() > limit {
             return Err("environment value too large");
         }
         values.insert(name, value);
@@ -133,14 +137,10 @@ fn pair(config: &GeneralConfig, args: &Arguments) -> Result<FixedPair, Failure> 
     })
 }
 
-fn run(args: Arguments) -> Result<RunReport, Failure> {
-    let values = snapshot()?;
-    let input = ConfigInput::new(&values);
-    let config = GeneralConfig::parse(&input).map_err(|_| "invalid general configuration")?;
-    let pair = pair(&config, &args)?;
-    let profiles = ProfileSet::parse(
-        &input,
-        config.mode,
+fn profiles<'a>(input: &ConfigInput<'a>, mode: Mode) -> Result<ProfileSet<'a>, Failure> {
+    ProfileSet::parse(
+        input,
+        mode,
         ProfileAdmission {
             junk: JunkBudget {
                 max_packets: 0,
@@ -150,7 +150,15 @@ fn run(args: Arguments) -> Result<RunReport, Failure> {
             peer_file: None,
         },
     )
-    .map_err(|_| "invalid or unsupported profile")?;
+    .map_err(|_| "invalid or unsupported profile")
+}
+
+fn run(args: Arguments) -> Result<RunReport, Failure> {
+    let values = snapshot(false)?;
+    let input = ConfigInput::new(&values);
+    let config = GeneralConfig::parse(&input).map_err(|_| "invalid general configuration")?;
+    let pair = pair(&config, &args)?;
+    let profiles = profiles(&input, config.mode)?;
     let adapter = FixedAdapter::bind(pair, &profiles, config.mode)
         .map_err(|_| "fixed adapter could not start")?;
     // Retain the sender until the monotonic deadline; there is no

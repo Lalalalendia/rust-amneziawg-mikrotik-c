@@ -12,6 +12,12 @@ fn main() -> ExitCode {
     {
         return awg_proxy_rust::runtime::mvp::command(args);
     }
+    if first
+        .as_deref()
+        .is_some_and(|arg| arg == "--experimental-server")
+    {
+        return awg_proxy_rust::runtime::mvp::server::command(args);
+    }
     if first.as_deref().is_some_and(|arg| arg == "--version") && args.next().is_none() {
         let written = writeln!(
             io::stdout().lock(),
