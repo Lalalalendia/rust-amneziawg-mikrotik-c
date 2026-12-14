@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 pub mod delivery;
 mod handshake;
 pub mod ingress;
+pub mod provisional;
 
 const CAPACITY: usize = 4096;
 const PROBES: usize = 4;
