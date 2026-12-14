@@ -39,6 +39,7 @@ struct Entry {
     token: Token,
     client: u32,
     candidate: Candidate,
+    expected_peer: Option<u8>,
     opened_at: Instant,
     reply: Option<Reply>,
     native: Zeroizing<[u8; INITIATION_BYTES]>,
@@ -133,6 +134,7 @@ impl Provisional {
         &self,
         slot: usize,
         candidate: Candidate,
+        expected_peer: Option<u8>,
         native: &NativeMessage<'_>,
         now: Instant,
     ) -> Result<Option<Token>, SessionError> {
@@ -142,7 +144,10 @@ impl Provisional {
         if !entry.current(now) {
             return Err(SessionError::Stale);
         }
-        if entry.candidate != candidate || &entry.native[..] != native.as_bytes() {
+        if entry.candidate != candidate
+            || entry.expected_peer != expected_peer
+            || &entry.native[..] != native.as_bytes()
+        {
             return Err(SessionError::Ownership);
         }
         // An exact retransmission keeps the original deadline.
@@ -155,6 +160,28 @@ impl Provisional {
         native: &NativeMessage<'_>,
         now: Instant,
     ) -> Result<Reservation<'_>, SessionError> {
+        self.reserve_inner(candidate, None, native, now)
+    }
+
+    /// A separate native-initiated owner knows the intended recipient,
+    /// not an authenticated external sender.
+    pub(crate) fn reserve_known(
+        &mut self,
+        candidate: Candidate,
+        peer: u8,
+        native: &NativeMessage<'_>,
+        now: Instant,
+    ) -> Result<Reservation<'_>, SessionError> {
+        self.reserve_inner(candidate, Some(peer), native, now)
+    }
+
+    fn reserve_inner(
+        &mut self,
+        candidate: Candidate,
+        expected_peer: Option<u8>,
+        native: &NativeMessage<'_>,
+        now: Instant,
+    ) -> Result<Reservation<'_>, SessionError> {
         let NativeHeader::Initiation { sender } = native.header() else {
             return Err(SessionError::Invalid);
         };
@@ -162,7 +189,8 @@ impl Provisional {
             return Err(SessionError::Invalid);
         }
         let slot = self.probe(sender, now)?;
-        let (token, fresh) = if let Some(token) = self.existing(slot, candidate, native, now)? {
+        let previous = self.existing(slot, candidate, expected_peer, native, now)?;
+        let (token, fresh) = if let Some(token) = previous {
             (token, None)
         } else {
             let generation = self
@@ -178,6 +206,7 @@ impl Provisional {
                 token,
                 client: sender,
                 candidate,
+                expected_peer,
                 opened_at: now,
                 reply: None,
                 native: Zeroizing::new(
