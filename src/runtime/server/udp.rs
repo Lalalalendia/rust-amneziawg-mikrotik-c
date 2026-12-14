@@ -238,20 +238,26 @@ impl Live {
         };
         let native = &self.native;
         let front = &self.front;
-        let to_native = flush_one(&mut queues.to_native, &self.core, now, |destination, bytes| {
-            match destination {
+        let to_native = flush_one(
+            &mut queues.to_native,
+            &self.core,
+            now,
+            |destination, bytes| match destination {
                 Destination::Native(_) => native.send(bytes).map(|()| bytes.len()),
                 _ => Err(ErrorKind::InvalidData.into()),
-            }
-        })?;
-        let to_client = flush_one(&mut queues.to_client, &self.core, now, |destination, bytes| {
-            match destination {
+            },
+        )?;
+        let to_client = flush_one(
+            &mut queues.to_client,
+            &self.core,
+            now,
+            |destination, bytes| match destination {
                 Destination::Client(route) if route.address.ip().is_loopback() => {
                     front.send_to(bytes, route.address)
                 }
                 _ => Err(ErrorKind::InvalidData.into()),
-            }
-        })?;
+            },
+        )?;
         Ok(QueueProgress {
             to_native,
             to_client,
@@ -365,7 +371,11 @@ impl Live {
             .as_mut()
             .filter(|_| prepared.transport_payload().is_some())
         {
-            admitted(queues.to_client.enqueue_delivery(&self.core, &prepared, now))?;
+            admitted(
+                queues
+                    .to_client
+                    .enqueue_delivery(&self.core, &prepared, now),
+            )?;
             return Ok(NativeStep::Queued);
         }
         if self.front.send_to(wire, route.address)? != wire.len() {

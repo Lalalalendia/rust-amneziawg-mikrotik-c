@@ -377,7 +377,13 @@ fn queued_udp_preserves_two_directions_and_stops_reading_at_capacity() {
     ));
     b.send_to(&encode(&cb, &from_b), lab.front).unwrap();
     assert!(matches!(
-        lab.client_poll(&b, 1, 1, &from_b, Some(ClientApproval::Transport(binding_b))),
+        lab.client_poll(
+            &b,
+            1,
+            1,
+            &from_b,
+            Some(ClientApproval::Transport(binding_b))
+        ),
         ClientStep::Queued(_)
     ));
     assert_eq!(lab.server.pending_payloads(), Some([(1, 48), (1, 48)]));
@@ -416,7 +422,13 @@ fn queued_udp_preserves_two_directions_and_stops_reading_at_capacity() {
         NativeStep::Queued
     ));
     assert!(matches!(
-        lab.client_poll(&a, 0, 0, &from_a, Some(ClientApproval::Transport(binding_a))),
+        lab.client_poll(
+            &a,
+            0,
+            0,
+            &from_a,
+            Some(ClientApproval::Transport(binding_a))
+        ),
         ClientStep::Queued(_)
     ));
     let flushed = lab.server.flush_payloads(lab.now).unwrap();
@@ -458,9 +470,13 @@ fn queued_udp_drops_old_route_after_migration_and_preserves_other_client() {
         .unwrap();
     let native = data(100, 2);
     moved.send_to(&encode(&ca, &native), lab.front).unwrap();
-    let ClientStep::Queued(current) =
-        lab.client_poll(&moved, 0, 0, &native, Some(ClientApproval::Transport(binding)))
-    else {
+    let ClientStep::Queued(current) = lab.client_poll(
+        &moved,
+        0,
+        0,
+        &native,
+        Some(ClientApproval::Transport(binding)),
+    ) else {
         panic!("approved migration did not queue data");
     };
     let flushed = lab.server.flush_payloads(lab.now).unwrap();
