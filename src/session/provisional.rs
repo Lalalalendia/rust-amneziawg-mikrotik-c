@@ -45,29 +45,21 @@ impl Entry {
     }
 }
 
-enum Change {
-    Existing(Token),
-    Fresh(Entry),
-}
-
 /// Preflight and publication are separated by an exclusive borrow.
 /// A dropped reservation has not changed the table or its generation.
 pub(crate) struct Reservation<'a> {
     table: &'a mut Provisional,
-    change: Change,
+    token: Token,
+    fresh: Option<Entry>,
 }
 
 impl Reservation<'_> {
     pub(crate) fn commit(self) -> Token {
-        match self.change {
-            Change::Existing(token) => token,
-            Change::Fresh(entry) => {
-                let token = entry.token;
-                self.table.generation = token.generation;
-                self.table.slots[token.slot] = Some(entry);
-                token
-            }
+        if let Some(entry) = self.fresh {
+            self.table.generation = self.token.generation;
+            self.table.slots[self.token.slot] = Some(entry);
         }
+        self.token
     }
 }
 
@@ -148,30 +140,36 @@ impl Provisional {
             return Err(SessionError::Invalid);
         }
         let slot = self.probe(sender, now)?;
-        let change = if let Some(token) = self.existing(slot, candidate, native, now)? {
-            Change::Existing(token)
+        let (token, fresh) = if let Some(token) = self.existing(slot, candidate, native, now)? {
+            (token, None)
         } else {
             let generation = self
                 .generation
                 .checked_add(1)
                 .ok_or(SessionError::GenerationExhausted)?;
-            Change::Fresh(Entry {
-                token: Token {
-                    owner: self.owner,
-                    slot,
-                    generation,
-                },
+            let token = Token {
+                owner: self.owner,
+                slot,
+                generation,
+            };
+            let entry = Entry {
+                token,
                 client: sender,
                 candidate,
                 opened_at: now,
                 native: Zeroizing::new(
-                    native.as_bytes().try_into().map_err(|_| SessionError::Invalid)?,
+                    native
+                        .as_bytes()
+                        .try_into()
+                        .map_err(|_| SessionError::Invalid)?,
                 ),
-            })
+            };
+            (token, Some(entry))
         };
         Ok(Reservation {
             table: self,
-            change,
+            token,
+            fresh,
         })
     }
 

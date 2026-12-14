@@ -1,0 +1,36 @@
+name: Native WireGuard endpoint evidence
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-endpoint-evidence.yml'
+      - 'tools/native_endpoint_relay.py'
+      - 'tools/native_endpoint_probe.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kernel-wireguard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install kernel WireGuard test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends wireguard-tools iproute2 iputils-ping
+      - name: Validate fixture syntax
+        run: python3 -m py_compile tools/native_endpoint_probe.py tools/native_endpoint_relay.py
+      - name: Test real authenticated endpoint observations
+        run: |
+          mkdir -p results
+          git rev-parse HEAD > results/revision
+          sudo -n python3 -u tools/native_endpoint_probe.py --output results/native-endpoints.json
+          test -s results/native-endpoints.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-endpoint-evidence
+          path: results/
+          if-no-files-found: error
+          retention-days: 30

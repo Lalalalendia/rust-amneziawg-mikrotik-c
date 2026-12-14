@@ -102,6 +102,11 @@ fn uncommitted_foreign_and_backward_observations_do_not_create_candidates() {
         Some(SessionError::Stale)
     );
     assert_eq!(table.expire(now), 0);
-    assert!(Provisional::new().unwrap().resolve(token, 9, future).is_none());
+    assert!(
+        Provisional::new()
+            .unwrap()
+            .resolve(token, 9, future)
+            .is_none()
+    );
     assert!(table.resolve(token, 9, future) == Some(route));
 }
