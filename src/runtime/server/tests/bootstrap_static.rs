@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use super::fixtures::{client, core, data, encode, handshake};
 use crate::protocol::native::NativeMessage;
-use crate::runtime::server::bootstrap::Bootstrap;
 use crate::runtime::server::ServerCore;
+use crate::runtime::server::bootstrap::Bootstrap;
 use crate::session::provisional::Candidate;
 
 fn setup(bootstrap: &mut Bootstrap, server: &ServerCore, peer: u8, now: Instant) -> Candidate {

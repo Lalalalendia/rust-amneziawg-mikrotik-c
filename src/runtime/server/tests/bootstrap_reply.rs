@@ -62,14 +62,21 @@ fn response_is_published_only_after_complete_send_and_never_admits_session() {
     );
     assert!(bootstrap.sent_response(&server, token, 10, now).is_none());
     let hint = bootstrap
-        .forward_response(&server, token, &native, &mut output, now, |address, wire| {
-            assert_eq!(address, "127.0.0.1:101".parse().unwrap());
-            assert_eq!(wire[..4], 202_u32.to_le_bytes());
-            let mut decoded = [0; 1500];
-            let converted = client(1, 1).decode(wire, &mut decoded).unwrap();
-            assert_eq!(&decoded[..converted.length], native.as_bytes());
-            Ok(wire.len())
-        })
+        .forward_response(
+            &server,
+            token,
+            &native,
+            &mut output,
+            now,
+            |address, wire| {
+                assert_eq!(address, "127.0.0.1:101".parse().unwrap());
+                assert_eq!(wire[..4], 202_u32.to_le_bytes());
+                let mut decoded = [0; 1500];
+                let converted = client(1, 1).decode(wire, &mut decoded).unwrap();
+                assert_eq!(&decoded[..converted.length], native.as_bytes());
+                Ok(wire.len())
+            },
+        )
         .unwrap();
     assert!(hint.route == route(1, 1, "127.0.0.1:101"));
     assert_eq!(hint.server_index, 100);
@@ -104,14 +111,21 @@ fn cookie_uses_only_candidate_profile_without_promotion_or_refresh() {
     assert!(bootstrap.capture_cookie(&native, later) == Some(token));
     assert!(bootstrap.capture_response(&native, later).is_none());
     bootstrap
-        .forward_cookie(&server, token, &native, &mut output, later, |address, wire| {
-            assert_eq!(address, "127.0.0.1:101".parse().unwrap());
-            assert_eq!(wire[..4], 203_u32.to_le_bytes());
-            let mut decoded = [0; 1500];
-            let converted = client(0, 1).decode(wire, &mut decoded).unwrap();
-            assert_eq!(&decoded[..converted.length], native.as_bytes());
-            Ok(wire.len())
-        })
+        .forward_cookie(
+            &server,
+            token,
+            &native,
+            &mut output,
+            later,
+            |address, wire| {
+                assert_eq!(address, "127.0.0.1:101".parse().unwrap());
+                assert_eq!(wire[..4], 203_u32.to_le_bytes());
+                let mut decoded = [0; 1500];
+                let converted = client(0, 1).decode(wire, &mut decoded).unwrap();
+                assert_eq!(&decoded[..converted.length], native.as_bytes());
+                Ok(wire.len())
+            },
+        )
         .unwrap();
     assert!(bootstrap.sent_response(&server, token, 10, later).is_none());
     assert!(server.sessions.lookup(10, later).is_none());
@@ -130,7 +144,8 @@ fn cookie_uses_only_candidate_profile_without_promotion_or_refresh() {
 fn cookie_disable_policy_is_preserved_before_send() {
     let mut values = server_values();
     values.insert("AWG_DISABLE_COOKIES".into(), "1".into());
-    let server = ServerCore::new(&profiles(&values, Mode::Server), Duration::from_secs(60)).unwrap();
+    let server =
+        ServerCore::new(&profiles(&values, Mode::Server), Duration::from_secs(60)).unwrap();
     let now = Instant::now();
     let mut bootstrap = Bootstrap::new(&server).unwrap();
     let token = open(&mut bootstrap, &server, 10, 0, 101, now);

@@ -245,9 +245,9 @@ impl Bootstrap {
             .provisional
             .resolve(token, receiver, now)
             .ok_or(SessionError::Stale)?;
-        let converted = core
-            .codecs
-            .encode_candidate_cookie(candidate.profile, native, output, 1500)?;
+        let converted =
+            core.codecs
+                .encode_candidate_cookie(candidate.profile, native, output, 1500)?;
         let wire = &output[..converted.length];
         full_send(
             send(candidate.address, wire).map_err(BootstrapError::Io)?,
