@@ -51,7 +51,7 @@ struct Entry<M> {
     tag: M,
 }
 
-pub(super) struct Queue<M: Copy = ()> {
+pub(crate) struct Queue<M: Copy = ()> {
     slab: Vec<u8>,
     entries: Vec<Entry<M>>,
     vacant: M,
@@ -93,7 +93,7 @@ impl Queue {
 impl<M: Copy> Queue<M> {
     /// Allocate payload and route metadata once. A vacant tag is never sent;
     /// each successful admission replaces it with the datagram's own tag.
-    pub(super) fn with_tag(limits: Limits, vacant: M) -> io::Result<Self> {
+    pub(crate) fn with_tag(limits: Limits, vacant: M) -> io::Result<Self> {
         if !(1..=MAX_SLOTS).contains(&limits.slots)
             || !(1..=MAX_PAYLOAD).contains(&limits.max_payload)
             || limits.max_age.is_zero()
@@ -123,7 +123,7 @@ impl<M: Copy> Queue<M> {
     }
 
     /// Reuse storage after a remote change. The kernel queues are separate.
-    pub(super) fn discard(&mut self) -> usize {
+    pub(crate) fn discard(&mut self) -> usize {
         let discarded = self.count;
         if discarded != 0 {
             self.slab.as_mut_slice().zeroize();
@@ -138,7 +138,7 @@ impl<M: Copy> Queue<M> {
         discarded
     }
 
-    fn receive(
+    pub(crate) fn receive(
         &mut self,
         now: Instant,
         read: impl FnOnce(&mut [u8]) -> io::Result<(usize, M)>,
@@ -172,7 +172,7 @@ impl<M: Copy> Queue<M> {
         }
     }
 
-    fn transmit(
+    pub(crate) fn transmit(
         &mut self,
         now: Instant,
         send: impl FnOnce(&[u8], M) -> io::Result<usize>,
@@ -208,6 +208,10 @@ impl<M: Copy> Queue<M> {
         self.count -= 1;
         self.bytes -= length;
         outcome
+    }
+
+    pub(crate) const fn pending(&self) -> (usize, usize) {
+        (self.count, self.bytes)
     }
 
     /// The retry callback receives the original bytes and immutable tag.

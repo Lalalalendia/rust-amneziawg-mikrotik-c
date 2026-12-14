@@ -5,4 +5,5 @@ pub mod fixed;
 pub mod lifecycle;
 pub mod refresh;
 pub mod server;
+pub mod server_queue;
 pub mod supervised;

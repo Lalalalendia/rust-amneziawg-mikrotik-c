@@ -33,6 +33,21 @@ pub struct Ticket {
     generation: u64,
 }
 
+/// Detached transport-only routing proof. Constructed from an admitted
+/// packet plan; the queue must preserve it alongside the exact packet.
+#[derive(Clone, Copy)]
+pub(crate) struct TransportStamp {
+    ticket: Ticket,
+    revision: u64,
+    planned_at: Instant,
+}
+
+impl TransportStamp {
+    pub(crate) const fn planned_at(self) -> Instant {
+        self.planned_at
+    }
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub struct Route {
     pub peer: u8,
@@ -149,6 +164,18 @@ impl Sessions {
                     && entry.touched <= now
             })
             .ok_or(SessionError::Stale)
+    }
+
+    pub(crate) fn resolve_transport(&self, stamp: TransportStamp, now: Instant) -> Option<Route> {
+        let entry = self.current_entry(stamp.ticket, now).ok()?;
+        let server = entry.server?;
+        if now < stamp.planned_at
+            || entry.binding_revision != stamp.revision
+            || self.reverse[index(server)] != Some(stamp.ticket.slot)
+        {
+            return None;
+        }
+        Some(entry.route)
     }
 
     fn probe(&self, client: u32, now: Instant) -> Result<usize, SessionError> {

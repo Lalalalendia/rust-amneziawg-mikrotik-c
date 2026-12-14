@@ -26,7 +26,7 @@ fn values() -> BTreeMap<String, String> {
     values
 }
 
-fn profiles(values: &BTreeMap<String, String>, mode: Mode) -> ProfileSet<'_> {
+pub(super) fn profiles(values: &BTreeMap<String, String>, mode: Mode) -> ProfileSet<'_> {
     ProfileSet::parse(
         &ConfigInput::new(values),
         mode,
@@ -42,13 +42,17 @@ fn profiles(values: &BTreeMap<String, String>, mode: Mode) -> ProfileSet<'_> {
     .unwrap()
 }
 
-pub(super) fn core() -> ServerCore {
+pub(super) fn server_values() -> BTreeMap<String, String> {
     let mut config = values();
     config.insert(
         "AWG_CLIENT_PUBS".into(),
         format!("{},{}", STANDARD.encode([2; 32]), STANDARD.encode([3; 32])),
     );
-    ServerCore::new(&profiles(&config, Mode::Server), TTL).unwrap()
+    config
+}
+
+pub(super) fn core() -> ServerCore {
+    ServerCore::new(&profiles(&server_values(), Mode::Server), TTL).unwrap()
 }
 
 pub(super) fn client(peer: u8, profile: u8) -> WireProfile {
