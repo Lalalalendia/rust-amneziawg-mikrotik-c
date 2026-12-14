@@ -82,7 +82,7 @@ impl Fixture {
         }
     }
 
-    fn from_client(
+    fn handle_client(
         &mut self,
         input: &[u8],
         source: SocketAddr,
@@ -120,7 +120,7 @@ impl Fixture {
         }
     }
 
-    fn from_native(
+    fn handle_native(
         &mut self,
         input: &[u8],
         output: &mut [u8],
@@ -157,7 +157,7 @@ impl Fixture {
         let now = Instant::now();
         let front = match self.front.recv_from(input) {
             Ok((length, address)) => {
-                handle(self.from_client(&input[..length], address, output, now))?;
+                handle(self.handle_client(&input[..length], address, output, now))?;
                 true
             }
             Err(error) if error.kind() == ErrorKind::WouldBlock => false,
@@ -167,7 +167,7 @@ impl Fixture {
         output.zeroize();
         let back = match self.native.recv(input) {
             Ok(length) => {
-                handle(self.from_native(&input[..length], output, now))?;
+                handle(self.handle_native(&input[..length], output, now))?;
                 true
             }
             Err(error) if error.kind() == ErrorKind::WouldBlock => false,
