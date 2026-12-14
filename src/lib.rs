@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! Bounded transport and protocol components. The production CLI remains unavailable.
+//! Bounded transport and protocol components, with an explicit fixed-peer MVP.
 
 pub mod buffer;
 pub mod config;
@@ -26,7 +26,7 @@ pub fn write_startup_refusal(output: &mut impl std::io::Write) -> std::io::Resul
 /// Immutable C implementation revision used for parity comparisons.
 pub const REFERENCE_REVISION: &str = "299ed4f8fea83c85a96f3096c50a36eda74a0e95";
 
-/// Whether this build is ready to act as a transport adapter.
+/// Whether default production service startup is ready (the opt-in MVP is separate).
 pub const fn runtime_available() -> bool {
     false
 }

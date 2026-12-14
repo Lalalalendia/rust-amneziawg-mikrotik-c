@@ -3,6 +3,7 @@
 pub mod component;
 pub mod fixed;
 pub mod lifecycle;
+pub mod mvp;
 pub mod refresh;
 pub mod server;
 pub mod server_queue;

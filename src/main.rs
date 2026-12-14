@@ -5,7 +5,11 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
-    if args.next().is_some_and(|arg| arg == "--version") && args.next().is_none() {
+    let first = args.next();
+    if first.as_deref().is_some_and(|arg| arg == "--experimental-fixed") {
+        return awg_proxy_rust::runtime::mvp::command(args);
+    }
+    if first.as_deref().is_some_and(|arg| arg == "--version") && args.next().is_none() {
         let written = writeln!(
             io::stdout().lock(),
             "awg-proxy {} (development scaffold)",
