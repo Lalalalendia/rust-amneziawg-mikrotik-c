@@ -216,6 +216,22 @@ impl Provisional {
         (entry.token == token && entry.client == client && entry.current(now)).then_some(entry)
     }
 
+    /// Bounded reference lookup for the static compatibility experiment.
+    /// A native receiver index is not evidence of packet authentication.
+    pub(crate) fn capture_server(&self, server: u32, now: Instant) -> Option<(Token, u32)> {
+        if server == 0 {
+            return None;
+        }
+        let mut matches = self.slots.iter().flatten().filter(|entry| {
+            entry.current(now) && entry.reply.is_some_and(|reply| reply.server == server)
+        });
+        let entry = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        Some((entry.token, entry.client))
+    }
+
     pub(crate) fn sent_reply(&self, token: Token, client: u32, now: Instant) -> Option<Reply> {
         self.entry(token, client, now)?.reply
     }
