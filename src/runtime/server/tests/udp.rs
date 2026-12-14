@@ -93,7 +93,9 @@ impl Lab {
             )
         } else {
             match limits {
-                Some(limits) => LoopbackServer::bind_queued(front, endpoint, &profiles, TTL, limits),
+                Some(limits) => {
+                    LoopbackServer::bind_queued(front, endpoint, &profiles, TTL, limits)
+                }
                 None => LoopbackServer::bind(front, endpoint, &profiles, TTL),
             }
         }

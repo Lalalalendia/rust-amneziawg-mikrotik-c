@@ -12,10 +12,7 @@ pub(super) struct Front {
 }
 
 impl Front {
-    pub(super) fn validate(
-        primary: SocketAddr,
-        secondary: Option<SocketAddr>,
-    ) -> io::Result<()> {
+    pub(super) fn validate(primary: SocketAddr, secondary: Option<SocketAddr>) -> io::Result<()> {
         if !primary.ip().is_loopback()
             || secondary.is_some_and(|other| {
                 !other.ip().is_loopback() || other.is_ipv4() == primary.is_ipv4()
@@ -41,7 +38,10 @@ impl Front {
     pub(super) fn addresses(&self) -> io::Result<(SocketAddr, Option<SocketAddr>)> {
         Ok((
             self.primary.local_addr()?,
-            self.secondary.as_ref().map(UdpSocket::local_addr).transpose()?,
+            self.secondary
+                .as_ref()
+                .map(UdpSocket::local_addr)
+                .transpose()?,
         ))
     }
 
@@ -97,8 +97,11 @@ mod tests {
 
     #[test]
     fn both_ready_families_alternate_and_empty_family_does_not_block() {
-        let mut front =
-            Front::bind("127.0.0.1:0".parse().unwrap(), Some("[::1]:0".parse().unwrap())).unwrap();
+        let mut front = Front::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            Some("[::1]:0".parse().unwrap()),
+        )
+        .unwrap();
         let (v4, v6) = front.addresses().unwrap();
         let v6 = v6.unwrap();
         let a = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -109,15 +112,27 @@ mod tests {
         }
         let mut slot = [0; 8];
         for n in 0..8 {
-            assert_eq!(front.recv_from(&mut slot).unwrap(), (1, a.local_addr().unwrap()));
+            assert_eq!(
+                front.recv_from(&mut slot).unwrap(),
+                (1, a.local_addr().unwrap())
+            );
             assert_eq!(slot[0], n);
-            assert_eq!(front.recv_from(&mut slot).unwrap(), (1, b.local_addr().unwrap()));
+            assert_eq!(
+                front.recv_from(&mut slot).unwrap(),
+                (1, b.local_addr().unwrap())
+            );
             assert_eq!(slot[0], n + 10);
         }
         b.send_to(&[42], v6).unwrap();
-        assert_eq!(front.recv_from(&mut slot).unwrap(), (1, b.local_addr().unwrap()));
+        assert_eq!(
+            front.recv_from(&mut slot).unwrap(),
+            (1, b.local_addr().unwrap())
+        );
         assert_eq!(slot[0], 42);
-        assert_eq!(front.recv_from(&mut slot).unwrap_err().kind(), ErrorKind::WouldBlock);
+        assert_eq!(
+            front.recv_from(&mut slot).unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
     }
 
     #[test]
@@ -127,7 +142,9 @@ mod tests {
         drop(first);
         let occupied = UdpSocket::bind("[::1]:0").unwrap();
         let other = occupied.local_addr().unwrap();
-        assert!(matches!(Front::bind(address, Some(other)), Err(e) if e.kind() == ErrorKind::AddrInUse));
+        assert!(
+            matches!(Front::bind(address, Some(other)), Err(e) if e.kind() == ErrorKind::AddrInUse)
+        );
         let released = UdpSocket::bind(address).unwrap();
         drop(released);
         for bad in ["[::]:0", "127.0.0.1:0"] {
