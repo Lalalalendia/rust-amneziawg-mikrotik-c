@@ -188,7 +188,7 @@ impl Owner {
         })
     }
 
-    fn from_client(
+    fn poll_client(
         &mut self,
         input: &mut [u8],
         output: &mut [u8],
@@ -215,7 +215,7 @@ impl Owner {
         self.counts.record(result, true)
     }
 
-    fn from_native(
+    fn poll_native(
         &mut self,
         input: &mut [u8],
         output: &mut [u8],
@@ -244,10 +244,10 @@ impl Owner {
         let mut last_expiry = started;
         while started.elapsed() < duration {
             let now = Instant::now();
-            let front = self.from_client(&mut input[..], &mut output[..], now)?;
+            let front = self.poll_client(&mut input[..], &mut output[..], now)?;
             input.zeroize();
             output.zeroize();
-            let native = self.from_native(&mut input[..], &mut output[..], now)?;
+            let native = self.poll_native(&mut input[..], &mut output[..], now)?;
             input.zeroize();
             output.zeroize();
             if now.duration_since(last_expiry) >= Duration::from_secs(1) {
