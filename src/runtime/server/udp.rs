@@ -2,7 +2,7 @@
 //! No listening on external interfaces, background task or implicit peer trust.
 
 use std::io::{self, ErrorKind};
-use std::net::{SocketAddr, UdpSocket};
+use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use zeroize::{Zeroize, Zeroizing};
@@ -14,6 +14,9 @@ use crate::runtime::server_queue::{Destination, PayloadQueue};
 use crate::session::delivery::Target;
 use crate::session::{PendingToken, Route, Ticket};
 use crate::transport::{Endpoint, Limits, Port, Receive, Transmit};
+
+mod front;
+use front::Front;
 
 const MAX_FRAME: usize = 1500;
 
@@ -60,16 +63,29 @@ struct QueuePair {
     capacity: usize,
 }
 
+impl QueuePair {
+    fn new(limits: Limits) -> io::Result<Self> {
+        if limits.max_payload != MAX_FRAME {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        Ok(Self {
+            to_native: PayloadQueue::new(limits)?,
+            to_client: PayloadQueue::new(limits)?,
+            capacity: limits.slots,
+        })
+    }
+}
+
 struct Live {
     core: ServerCore,
-    front: UdpSocket,
+    front: Front,
     native: Port,
     input: Zeroizing<[u8; MAX_FRAME + 1]>,
     output: Zeroizing<[u8; MAX_FRAME]>,
     queues: Option<QueuePair>,
 }
 
-/// Two actual loopback UDP sockets. The original bind uses immediate sends;
+/// Two or three actual loopback UDP sockets. The original bind uses immediate sends;
 /// bind_queued opts into separate bounded transport-only queues. Control
 /// packets still use synchronous sends. A fatal I/O failure retires the
 /// whole owner rather than continuing with partially committed state.
@@ -84,26 +100,7 @@ impl LoopbackServer {
         profiles: &ProfileSet<'_>,
         ttl: Duration,
     ) -> Result<Self, UdpError> {
-        if !front.ip().is_loopback()
-            || !native.bind.ip().is_loopback()
-            || !native.peer.ip().is_loopback()
-        {
-            return Err(io::Error::from(ErrorKind::InvalidInput).into());
-        }
-        let core = ServerCore::new(profiles, ttl).map_err(UdpError::Core)?;
-        let front = UdpSocket::bind(front)?;
-        front.set_nonblocking(true)?;
-        let native = native.open()?;
-        Ok(Self {
-            live: Some(Box::new(Live {
-                core,
-                front,
-                native,
-                input: Zeroizing::new([0; MAX_FRAME + 1]),
-                output: Zeroizing::new([0; MAX_FRAME]),
-                queues: None,
-            })),
-        })
+        Self::bind_inner(front, None, native, profiles, ttl, None)
     }
 
     /// Allocate both queues once. All admitted transport frames must fit
@@ -115,18 +112,51 @@ impl LoopbackServer {
         ttl: Duration,
         limits: Limits,
     ) -> Result<Self, UdpError> {
-        if limits.max_payload != MAX_FRAME {
+        Self::bind_inner(front, None, native, profiles, ttl, Some(limits))
+    }
+
+    /// Explicit IPv4 and IPv6 loopback listeners, one native endpoint and
+    /// one session owner. Ports may be equal or independently assigned.
+    pub fn bind_dual(
+        v4: SocketAddr,
+        v6: SocketAddr,
+        native: Endpoint,
+        profiles: &ProfileSet<'_>,
+        ttl: Duration,
+        limits: Option<Limits>,
+    ) -> Result<Self, UdpError> {
+        if !v4.is_ipv4() || !v6.is_ipv6() {
             return Err(io::Error::from(ErrorKind::InvalidInput).into());
         }
-        let queues = QueuePair {
-            to_native: PayloadQueue::new(limits)?,
-            to_client: PayloadQueue::new(limits)?,
-            capacity: limits.slots,
-        };
-        let mut server = Self::bind(front, native, profiles, ttl)?;
-        let live = server.live.as_mut().ok_or(UdpError::Closed)?;
-        live.queues = Some(queues);
-        Ok(server)
+        Self::bind_inner(v4, Some(v6), native, profiles, ttl, limits)
+    }
+
+    fn bind_inner(
+        primary: SocketAddr,
+        secondary: Option<SocketAddr>,
+        native: Endpoint,
+        profiles: &ProfileSet<'_>,
+        ttl: Duration,
+        limits: Option<Limits>,
+    ) -> Result<Self, UdpError> {
+        Front::validate(primary, secondary)?;
+        if !native.bind.ip().is_loopback() || !native.peer.ip().is_loopback() {
+            return Err(io::Error::from(ErrorKind::InvalidInput).into());
+        }
+        let queues = limits.map(QueuePair::new).transpose()?;
+        let core = ServerCore::new(profiles, ttl).map_err(UdpError::Core)?;
+        let front = Front::bind(primary, secondary)?;
+        let native = native.open()?;
+        Ok(Self {
+            live: Some(Box::new(Live {
+                core,
+                front,
+                native,
+                input: Zeroizing::new([0; MAX_FRAME + 1]),
+                output: Zeroizing::new([0; MAX_FRAME]),
+                queues,
+            })),
+        })
     }
 
     /// Counts and payload bytes in order: to native, to clients.
@@ -149,7 +179,12 @@ impl LoopbackServer {
 
     pub fn addresses(&self) -> Result<(SocketAddr, SocketAddr), UdpError> {
         let live = self.live.as_ref().ok_or(UdpError::Closed)?;
-        Ok((live.front.local_addr()?, live.native.local_addr()?))
+        Ok((live.front.addresses()?.0, live.native.local_addr()?))
+    }
+
+    pub fn client_addresses(&self) -> Result<(SocketAddr, Option<SocketAddr>), UdpError> {
+        let live = self.live.as_ref().ok_or(UdpError::Closed)?;
+        Ok(live.front.addresses()?)
     }
 
     pub fn core(&self) -> Option<&ServerCore> {
@@ -157,7 +192,7 @@ impl LoopbackServer {
     }
 
     pub fn socket_count(&self) -> usize {
-        if self.live.is_some() { 2 } else { 0 }
+        self.live.as_ref().map_or(0, |live| live.front.count() + 1)
     }
 
     pub fn stop(&mut self) {
@@ -209,7 +244,7 @@ fn transient(error: &io::Error) -> bool {
 
 fn send_native_control(
     core: &mut ServerCore,
-    front: &UdpSocket,
+    front: &Front,
     message: NativeMessage<'_>,
     target: Target,
     output: &mut [u8],
