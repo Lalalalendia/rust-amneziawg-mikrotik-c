@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use super::delivery::Delivery;
-use super::{Pending, PendingToken, Route, SessionError, Sessions, Ticket, index};
+use super::{Pending, PendingPlan, PendingToken, Route, SessionError, Sessions, Ticket, index};
 use crate::protocol::native::NativeHeader;
 
 const WAIT: Duration = Duration::from_secs(15);
@@ -37,15 +37,11 @@ impl Sessions {
         self.reverse[index(server)].is_some_and(|slot| self.active(slot, now).is_some())
     }
 
-    /// The caller invokes this only after a successful send to the exact
-    /// resolved destination. Preparing output alone must not create state.
-    /// A duplicate confirmation of the same live initiation is idempotent
-    /// and never extends its original deadline.
-    pub fn confirm_initiation_sent(
-        &mut self,
+    pub(super) fn plan_pending(
+        &self,
         delivery: &Delivery<'_>,
         now: Instant,
-    ) -> Result<PendingToken, SessionError> {
+    ) -> Result<PendingPlan, SessionError> {
         let (server, ticket, revision) = delivery
             .initiation_snapshot()
             .ok_or(SessionError::Invalid)?;
@@ -62,7 +58,7 @@ impl Sessions {
                 && old.revision == revision
                 && self.pending_current(old.token, now).is_ok()
             {
-                return Ok(old.token);
+                return Ok(PendingPlan::Existing(old.token));
             }
         }
         if self.reverse_busy(server, now)
@@ -72,19 +68,46 @@ impl Sessions {
         {
             return Err(SessionError::Capacity);
         }
+        let generation = self
+            .generation
+            .checked_add(1)
+            .ok_or(SessionError::GenerationExhausted)?;
         let token = PendingToken {
             owner: self.owner,
             peer: route.peer,
-            generation: self.generation()?,
+            generation,
         };
-        self.pending[slot] = Some(Pending {
+        Ok(PendingPlan::Fresh(Pending {
             token,
             ticket,
             revision,
             server,
             sent_at: now,
-        });
-        Ok(token)
+        }))
+    }
+
+    pub(super) fn publish_pending(&mut self, plan: PendingPlan) -> PendingToken {
+        match plan {
+            PendingPlan::Existing(token) => token,
+            PendingPlan::Fresh(pending) => {
+                self.generation = pending.token.generation;
+                self.pending[usize::from(pending.token.peer)] = Some(pending);
+                pending.token
+            }
+        }
+    }
+
+    /// The caller invokes this only after a successful send to the exact
+    /// resolved destination. Preparing output alone must not create state.
+    /// A duplicate confirmation of the same live initiation is idempotent
+    /// and never extends its original deadline.
+    pub fn confirm_initiation_sent(
+        &mut self,
+        delivery: &Delivery<'_>,
+        now: Instant,
+    ) -> Result<PendingToken, SessionError> {
+        let plan = self.plan_pending(delivery, now)?;
+        Ok(self.publish_pending(plan))
     }
 
     /// Capture only in a trusted, current observation path. Never refresh

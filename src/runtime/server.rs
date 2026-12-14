@@ -4,6 +4,7 @@
 
 pub mod udp;
 
+use std::io::{self, ErrorKind};
 use std::time::{Duration, Instant};
 
 use crate::config::profile_set::ProfileSet;
@@ -34,6 +35,12 @@ impl From<FrameError> for ServerError {
     fn from(error: FrameError) -> Self {
         Self::Wire(error)
     }
+}
+
+#[derive(Debug)]
+pub(super) enum ControlSendError {
+    Rejected(ServerError),
+    Io(io::Error),
 }
 
 /// Authorization from a caller-owned trusted control path, never inferred
@@ -148,6 +155,37 @@ impl ServerCore {
             delivery,
             wire: &output[..result.length],
         })
+    }
+
+    /// Synchronous native-side control transaction. Conversion and all
+    /// fallible table checks precede the send. Exclusive session ownership
+    /// prevents any intervening rebind or generation change. A failed send
+    /// drops the unpublished guard; a full send commits its checked change.
+    pub(super) fn send_control(
+        &mut self,
+        message: NativeMessage<'_>,
+        target: DeliveryTarget,
+        output: &mut [u8],
+        now: Instant,
+        send: impl FnOnce(Route, &[u8]) -> io::Result<usize>,
+    ) -> Result<Option<PendingToken>, ControlSendError> {
+        let route = self
+            .sessions
+            .preview_delivery(&message, target, now)
+            .map_err(|error| ControlSendError::Rejected(error.into()))?;
+        let result = self
+            .convert(route, message.as_bytes(), output, 1500)
+            .map_err(ControlSendError::Rejected)?;
+        let transaction = self
+            .sessions
+            .prepare_control_delivery(message, target, now)
+            .map_err(|error| ControlSendError::Rejected(error.into()))?;
+        let wire = &output[..result.length];
+        let count = send(transaction.route(), wire).map_err(ControlSendError::Io)?;
+        if count != wire.len() {
+            return Err(ControlSendError::Io(ErrorKind::WriteZero.into()));
+        }
+        Ok(transaction.commit())
     }
 
     pub fn resolve_delivery<'wire>(

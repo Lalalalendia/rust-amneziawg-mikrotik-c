@@ -3,7 +3,9 @@
 
 use std::time::Instant;
 
-use super::{Route, SessionError, Sessions, Ticket, TransportStamp};
+use super::{
+    BindingChange, PendingPlan, PendingToken, Route, SessionError, Sessions, Ticket, TransportStamp,
+};
 use crate::protocol::native::{NativeHeader, NativeMessage};
 
 /// The trusted control path identifies the exact binding for a reply or
@@ -46,7 +48,74 @@ impl Delivery<'_> {
     }
 }
 
+enum ControlChange {
+    None,
+    Binding(BindingChange),
+    Pending(PendingPlan),
+}
+
+/// Prepared under an exclusive borrow of the table. Dropping this guard
+/// publishes nothing. Only a complete, successful datagram send may commit.
+/// No fallible state transition remains after preflight.
+pub(crate) struct ControlDelivery<'a> {
+    owner: &'a mut Sessions,
+    route: Route,
+    change: ControlChange,
+}
+
+impl ControlDelivery<'_> {
+    pub(crate) const fn route(&self) -> Route {
+        self.route
+    }
+
+    pub(crate) fn commit(self) -> Option<PendingToken> {
+        match self.change {
+            ControlChange::None => None,
+            ControlChange::Binding(change) => {
+                self.owner.publish_binding(change);
+                None
+            }
+            ControlChange::Pending(plan) => Some(self.owner.publish_pending(plan)),
+        }
+    }
+}
+
 impl Sessions {
+    pub(crate) fn prepare_control_delivery(
+        &mut self,
+        native: NativeMessage<'_>,
+        target: Target,
+        now: Instant,
+    ) -> Result<ControlDelivery<'_>, SessionError> {
+        let header = native.header();
+        let ticket = self.delivery_ticket(header, target, now)?;
+        let entry = self.current_entry(ticket, now)?;
+        let change = match header {
+            NativeHeader::Initiation { .. } => {
+                let delivery = Delivery {
+                    native,
+                    ticket,
+                    binding_revision: entry.binding_revision,
+                    planned_at: now,
+                };
+                ControlChange::Pending(self.plan_pending(&delivery, now)?)
+            }
+            NativeHeader::Response { sender, .. } => {
+                if entry.server.is_some_and(|server| server != sender) {
+                    return Err(SessionError::Ownership);
+                }
+                ControlChange::Binding(self.plan_binding(ticket, sender, now)?)
+            }
+            NativeHeader::Cookie { .. } => ControlChange::None,
+            NativeHeader::Transport { .. } => return Err(SessionError::Invalid),
+        };
+        Ok(ControlDelivery {
+            owner: self,
+            route: entry.route,
+            change,
+        })
+    }
+
     fn delivery_ticket(
         &self,
         header: NativeHeader,
