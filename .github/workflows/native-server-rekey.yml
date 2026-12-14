@@ -1,0 +1,57 @@
+name: Native server rekey C Rust fixture
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-server-rekey.yml'
+      - 'tools/native_server_rekey_pair.py'
+      - 'tools/native_server_initiation_pair.py'
+      - 'tools/native_static_pair.py'
+      - 'tools/native_endpoint_probe.py'
+      - 'tools/native_endpoint_relay.py'
+      - 'tools/original_native_server.py'
+      - 'examples/native_static_server.rs'
+      - 'src/runtime/server/**'
+      - 'src/session/**'
+      - 'src/protocol/wire/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-server-rekey:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Lalalalendia/amneziawg-mikrotik-c
+          ref: 299ed4f8fea83c85a96f3096c50a36eda74a0e95
+          path: reference
+          persist-credentials: false
+      - name: Build unchanged C and Rust fixture
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends wireguard-tools iproute2 iputils-ping musl-tools nftables
+          test "$(git -C reference rev-parse HEAD)" = 299ed4f8fea83c85a96f3096c50a36eda74a0e95
+          make -C reference build CC=musl-gcc VERSION=299ed4f8 BUILD_DIR="$PWD/reference-build"
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 build --release --locked --example native_static_server
+          python3 -m py_compile tools/native_server_rekey_pair.py
+      - name: Matched natural server rekey beyond original leases
+        run: |
+          set -euo pipefail
+          sudo -n python3 -u tools/native_server_rekey_pair.py \
+            --reference reference-build/awg-proxy \
+            --reference-tree reference \
+            --rust target/release/examples/native_static_server \
+            --output results/native-server-rekey-pair.json
+          test -s results/native-server-rekey-pair.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-server-rekey-pair
+          path: results/native-server-rekey-pair.json
+          if-no-files-found: error
+          retention-days: 30
